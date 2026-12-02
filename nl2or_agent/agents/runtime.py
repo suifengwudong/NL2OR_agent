@@ -7,19 +7,31 @@ here so the same input produces the same session state in both places.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from core.answer_manifest import AnswerManifest
 from core.output_format import expand_placeholders, format_agent_output
-from utils.artifact_store import ArtifactStore
+from utils.artifact_store import ArtifactError, ArtifactNotFound, ArtifactStore
 from utils.session import get_session, resolve_session
 
 from .nl2or_agent import apply_agent_mode
 
 AgentFactory = Callable[[str], Any]
 AgentGetter = Callable[[str, str], Any]
+
+
+@dataclass(frozen=True)
+class TurnEvent:
+    """One visible agent step, independent of the UI framework."""
+
+    kind: str  # plan | action | error
+    title: str
+    detail: str = ""
+    step_number: int = 0
+    tool_names: tuple[str, ...] = ()
 
 
 def hydrate_agent_history(agent: Any, messages: list[dict[str, str]]) -> None:
@@ -73,6 +85,144 @@ def _model_ready(session) -> bool:
     return ArtifactStore(session).has_models()
 
 
+def _truncate(text: str, limit: int) -> str:
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def _step_to_event(step: Any) -> TurnEvent | None:
+    """Turn a HAMLET memory step into a compact UI event.
+
+    The final answer step is skipped: the UI receives the expanded answer from
+    ``TurnResult`` instead, so raw ``final_answer(...)`` calls never leak into
+    the trace.
+    """
+    from hamlet.core.memory import ActionStep, PlanningStep
+
+    if isinstance(step, PlanningStep):
+        return TurnEvent(kind="plan", title="制定计划", detail=_truncate(step.plan, 2400))
+
+    if not isinstance(step, ActionStep) or step.is_final_answer:
+        return None
+
+    tool_names = tuple(
+        str(tool.name) for tool in (step.tool_calls or []) if getattr(tool, "name", "")
+    )
+    if tool_names:
+        title = "调用工具 · " + "、".join(tool_names)
+    elif step.code_action:
+        title = "执行代码"
+    else:
+        title = "思考"
+
+    parts: list[str] = []
+    if step.model_output:
+        parts.append("**模型输出**\n\n" + _truncate(str(step.model_output), 1200))
+    if step.code_action:
+        parts.append("**代码**\n\n```python\n" + _truncate(str(step.code_action), 1800) + "\n```")
+    if step.observations:
+        parts.append("**观察**\n\n```text\n" + _truncate(str(step.observations), 1800) + "\n```")
+    if step.error:
+        parts.append("**错误**\n\n" + _truncate(str(step.error), 800))
+
+    return TurnEvent(
+        kind="error" if step.error else "action",
+        title=title,
+        detail="\n\n".join(parts),
+        step_number=int(getattr(step, "step_number", 0) or 0),
+        tool_names=tool_names,
+    )
+
+
+def _run_streaming(
+    agent: Any,
+    message: str,
+    on_event: Callable[[TurnEvent], None],
+) -> Any:
+    """Run the agent in streaming mode and report steps as they happen."""
+    from hamlet.core.memory import FinalAnswerStep
+
+    final_output: Any = None
+    for step in agent.run(message, reset=False, stream=True):
+        if isinstance(step, FinalAnswerStep) or type(step).__name__ == "FinalAnswerStep":
+            final_output = step.output
+            continue
+        event = _step_to_event(step)
+        if event is not None:
+            on_event(event)
+
+    if final_output is None:
+        raise RuntimeError("agent 未返回最终答复")
+    return final_output
+
+
+_OBJECTIVE_CLAIM_RE = re.compile(r"Objective:\s*(-?\d+(?:\.\d+)?)")
+
+
+def _check_objective_claims(raw_text: str, manifest: AnswerManifest, session: Any) -> None:
+    """Reject a prose objective that does not match any solve this answer references."""
+    claims = [float(match.group(1)) for match in _OBJECTIVE_CLAIM_RE.finditer(raw_text)]
+    if not claims:
+        return
+    store = ArtifactStore(session)
+    objectives: list[float] = []
+    for solve_id in manifest.solve_refs.values():
+        try:
+            solve = store.load_solve_artifact(solve_id)
+        except ArtifactNotFound:
+            continue
+        if solve.objective is not None:
+            objectives.append(float(solve.objective))
+    if not objectives:
+        raise ValueError("答复写了 Objective 数字，但本轮没有对应的求解结果；请先调用 solve_ir")
+    for claim in claims:
+        if not any(abs(claim - value) <= 1e-6 * max(1.0, abs(value)) for value in objectives):
+            shown = "、".join(f"{value:g}" for value in objectives)
+            raise ValueError(
+                f"答复中的 Objective: {claim:g} 与求解结果（{shown}）不一致；"
+                "请以 [RESULT] 行为准重写答复"
+            )
+
+
+def _run_agent(
+    active_agent: Any, message: str, on_event: Callable[[TurnEvent], None] | None
+) -> str:
+    if on_event is not None:
+        raw = _run_streaming(active_agent, message, on_event)
+    else:
+        raw = active_agent.run(message, reset=False)
+    return raw if isinstance(raw, str) else str(raw)
+
+
+def _repair_prompt(exc: Exception) -> str:
+    text = str(exc)
+    if "Objective" in text:
+        reason = "the Objective number in the answer does not match the solve result"
+    else:
+        reason = "the answer references a model or solve that is not linked"
+    return (
+        "Internal consistency check failed: "
+        + reason
+        + ". Fix it in this same turn, then answer again. "
+        "Solve the exact model artifact you validated and reference that same artifact/solve. "
+        "If you corrected the IR, use revise=True under the existing name; do not create a second "
+        "model for the same problem. Copy the [RESULT] Objective value exactly. "
+        "Do not mention this check or any internal ids in the final answer."
+    )
+
+
+def _log_turn_error(session: Any, exc: Exception) -> None:
+    """Keep the internal failure on disk; the UI only sees a generic message."""
+    try:
+        path = Path(session.workspace) / "turn_errors.log"
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{type(exc).__name__}: {exc}\n")
+    except OSError:
+        pass
+
+
 def run_turn(
     message: str,
     *,
@@ -81,6 +231,7 @@ def run_turn(
     agent: Any | None = None,
     agent_factory: AgentFactory | None = None,
     get_agent: AgentGetter | None = None,
+    on_event: Callable[[TurnEvent], None] | None = None,
 ) -> TurnResult:
     """Run one turn against the session identified by *session_id*.
 
@@ -88,6 +239,9 @@ def run_turn(
     ``get_agent`` is used by the web UI to reuse its per-session cache and
     receives ``(session_id, mode)`` so a lazily built agent starts in the
     mode the user actually selected; the CLI passes its single agent.
+
+    When *on_event* is given the agent runs in streaming mode and each visible
+    step is reported through the callback before the turn finishes.
     """
     providers = [
         name
@@ -119,35 +273,47 @@ def run_turn(
         hydrate_agent_history(active_agent, session.load_conversation())
         apply_agent_mode(active_agent, mode)
         session.save_conversation_entry(role="user", content=message.strip())
-        raw = active_agent.run(message.strip(), reset=False)
-        manifest = AnswerManifest(session_id=sid)
-        answer = expand_placeholders(format_agent_output(raw), session, manifest=manifest)
-        session.save_conversation_entry(
-            role="assistant", content=answer, extra=manifest.entry_extra()
-        )
-        return TurnResult(
-            session_id=sid,
-            answer=answer,
-            error="",
-            workspace=session.workspace,
-            model_ready=_model_ready(session),
-            code_files=tuple(session.list_code_files()),
-        )
+        raw_text = _run_agent(active_agent, message.strip(), on_event)
+        for attempt in range(2):
+            try:
+                manifest = AnswerManifest(session_id=sid)
+                answer = expand_placeholders(
+                    format_agent_output(raw_text), session, manifest=manifest
+                )
+                _check_objective_claims(raw_text, manifest, session)
+                session.save_conversation_entry(
+                    role="assistant", content=answer, extra=manifest.entry_extra()
+                )
+                return TurnResult(
+                    session_id=sid,
+                    answer=answer,
+                    error="",
+                    workspace=session.workspace,
+                    model_ready=_model_ready(session),
+                    code_files=tuple(session.list_code_files()),
+                )
+            except (ArtifactError, ValueError) as exc:
+                if attempt == 0:
+                    raw_text = _run_agent(active_agent, _repair_prompt(exc), on_event)
+                    continue
+                raise
+        raise RuntimeError("post-answer check did not return")
     except Exception as exc:  # noqa: BLE001
-        error = str(exc)
+        _log_turn_error(session, exc)
+        user_error = "这次没有生成可用的结果，请重试。"
         try:
-            session.save_conversation_entry(role="assistant", content=f"[ERROR] {error}")
+            session.save_conversation_entry(role="assistant", content=f"[ERROR] {user_error}")
         except Exception:  # noqa: BLE001
             # The conversation log must not hide the original failure.
             pass
         return TurnResult(
             session_id=sid,
             answer="",
-            error=error,
+            error=user_error,
             workspace=session.workspace,
             model_ready=_model_ready(session),
             code_files=tuple(session.list_code_files()),
         )
 
 
-__all__ = ["TurnResult", "hydrate_agent_history", "run_turn"]
+__all__ = ["TurnEvent", "TurnResult", "hydrate_agent_history", "run_turn"]

@@ -40,25 +40,11 @@ The user works with you turn by turn. Each turn advances exactly one step, then 
   semantics, or when the user asks for hand-written code. If no run succeeded, report the error
   instead of a number.
 
-### Step 4 — WHAT-IF / SCENARIO ARTIFACTS
+### Step 4 — WHAT-IF
 
-- **Parameter what-if**: call `create_model_patch(base_model_id=..., name="cap400",
-  overrides_json={...})`. It stores a small `patch_*` with base + overrides and rejects changes that
-  alter the block set/objective. Then call `solve_ir(model_artifact_id=<patch_id>, name="cap400")`.
-  The solve links to the patch; reference the pair with `[MODEL_MATH:cap400]` /
-  `[SOLVE_RESULT:cap400]`. Do not use bare `[SOLVE_RESULT]` for a what-if.
-- **Structural what-if** (new block / forced open / split delivery): build the scenario IR, call
-  `validate_problem_ir(ir, name="cap400", kind="scenario")`, keep the returned `artifact_id`, then
-  call `solve_ir(model_artifact_id=<model_id>, name="cap400")`.
-- If you call `solve_ir(ir, overrides_json)` without creating a patch, the solve is stored as
-  **unassociated** (overrides recorded) and cannot be referenced as the scenario's model. Use that
-  only for throwaway comparisons.
-- **Baseline correction**: only when the user confirms a model change, call
-  `validate_problem_ir(ir, baseline=True)`. This moves the baseline pointer; older versions remain.
-- Reusing a logical name with different content requires `revise=True` (or `overwrite=True` as an
-  alias). It appends a version and never deletes history. If the validation result contains
-  `artifact_error`, the report was checked but not saved; fix the name/`revise` and retry before
-  answering.
-- In the answer, use `[MODEL_MATH:cap400]` and `[SOLVE_RESULT:cap400]` for that scenario; bare
-  placeholders mean the baseline. Never combine one version's model with another version's solve.
-- The model report lists all artifacts; do not describe a scenario as the baseline.
+Use the What-if protocol above, with these turn rules:
+
+- Several scenarios given in one turn are computed in that turn; do not confirm them one by one. If a scenario's meaning is unclear, ask for the parameter and value first.
+- A requested value equal to the baseline reuses the baseline solve; do not create a duplicate patch.
+- Baseline correction (`validate_problem_ir(ir, baseline=True)`) only when the user confirms a model change.
+- Reusing a scenario name with different content requires `revise=True` (`overwrite=True` is an alias); it appends a version and keeps history.

@@ -36,9 +36,9 @@ SOLVE_RESULT_PLACEHOLDER = "[SOLVE_RESULT]"
 
 _NOISE_PREFIXES = ("Thought:", "Code:", "```", "import", "╭", "╰", "━━")
 
-_PLACEHOLDER_RE = re.compile(r"\\?\[(MODEL_MATH|SOLVE_RESULT)(?::([^\\\]\s]+))?\\?\]")
-_MODEL_RE = re.compile(r"\[MODEL_MATH(?::([^\]\s]+))?\]")
-_SOLVE_RE = re.compile(r"\[SOLVE_RESULT(?::([^\]\s]+))?\]")
+_PLACEHOLDER_RE = re.compile(r"\\?\[(MODEL_MATH|SOLVE_RESULT)(?::([^\\\]\s]*))?\\?\]")
+_MODEL_RE = re.compile(r"\[MODEL_MATH(?::([^\]\s]*))?\]")
+_SOLVE_RE = re.compile(r"\[SOLVE_RESULT(?::([^\]\s]*))?\]")
 _VARIANT_RE = re.compile(r"\[[A-Z0-9_]*(MODEL_MATH|SOLVE_RESULT)[A-Z0-9_]*\]")
 
 

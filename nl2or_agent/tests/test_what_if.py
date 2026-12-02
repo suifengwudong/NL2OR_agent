@@ -22,6 +22,7 @@ from core.block_model import (
 )
 from core.ir_validate import validate_problem_ir
 from core.problem_ir import ProblemIR
+from core.report import render_scenario_diff
 from core.what_if import supported_models
 from tools import CreateModelPatchTool, RunSolverTool, SolveIrTool
 from utils.artifact_store import ArtifactStore
@@ -38,6 +39,23 @@ def _model_ir(case_id: str) -> dict:
 
 def _solve(case_id: str, overrides: dict | None = None):
     return solve_ir(ProblemIR(_model_ir(case_id)).with_overrides(overrides).data)
+
+
+def _solve_patch_scenario(
+    tmp_path: Path, case_id: str, overrides: dict, *, name: str
+) -> tuple[str, ArtifactStore]:
+    """Baseline model + baseline solve + patch, then solve the patch."""
+    report = validate_problem_ir(_model_ir(case_id))
+    store = ArtifactStore(tmp_path)
+    base = store.save_model_artifact(report, name="baseline", kind="baseline")
+    SolveIrTool(workspace_dir=tmp_path).forward(model_artifact_id=base.artifact_id, name="baseline")
+    patch = json.loads(
+        CreateModelPatchTool(workspace_dir=tmp_path).forward(base.artifact_id, overrides, name=name)
+    )["patch"]
+    output = SolveIrTool(workspace_dir=tmp_path).forward(
+        model_artifact_id=patch["artifact_id"], name=name
+    )
+    return output, store
 
 
 # ---------------------------------------------------------------------------
@@ -67,8 +85,30 @@ class TestFormatSolution:
 def test_summarize_decisions_groups_by_variable():
     text = summarize_decisions({"y[0]": 1.0, "y[2]": 1.0, "x2[0,0]": 1.0, "x2[1,2]": 1.0})
 
-    assert "开设 [0, 2]" in text
+    assert "开设 [1, 3]" in text
     assert "分配 2 条" in text
+
+
+def test_summarize_decisions_uses_entity_ids_when_present():
+    ir = {
+        "entities": {
+            "I": {"size": 2, "ids": ["N1", "N2"]},
+            "J": {"size": 3, "ids": ["A", "B", "C"]},
+        }
+    }
+    text = summarize_decisions({"y[0]": 1.0, "y[2]": 1.0, "z[1]": 1.0, "x1[0]": 1.0}, ir)
+
+    assert "开设 [A, C]" in text
+    assert "覆盖需求 [N2]" in text
+    assert "选中 [N1]" in text
+
+
+def test_summarize_decisions_falls_back_to_one_based_without_ids():
+    ir = {"entities": {"I": {"size": 3}, "J": {"size": 3}}}
+    text = summarize_decisions({"y[0]": 1.0, "y[2]": 1.0, "z[1]": 1.0}, ir)
+
+    assert "开设 [1, 3]" in text
+    assert "覆盖需求 [2]" in text
 
 
 def test_describe_model_reports_family_and_objective():
@@ -76,6 +116,79 @@ def test_describe_model_reports_family_and_objective():
 
     assert "p_median" in text
     assert "weighted_service_distance_objective" in text
+
+
+# ---------------------------------------------------------------------------
+# 情景差异（纯函数）
+# ---------------------------------------------------------------------------
+
+
+def test_render_scenario_diff_falls_back_to_one_based_without_ids():
+    ir = {
+        "entities": {"I": {"size": 3}, "J": {"size": 5}},
+        "objective": {
+            "block_id": "weighted_service_distance_objective",
+            "sense": "minimize",
+        },
+    }
+    text = render_scenario_diff(
+        ir,
+        ir,
+        {"y[1]": 1.0, "y[2]": 1.0, "y[4]": 1.0},
+        {"y[0]": 1.0, "y[1]": 1.0, "y[2]": 1.0},
+        base_objective=2210.0,
+        scen_objective=2050.0,
+        status="Optimal",
+    )
+
+    assert "2210 → 2050" in text
+    assert "−160" in text
+    assert "−7.2%" in text
+    assert "新增 1" in text
+    assert "关闭 5" in text
+    assert "基准 2、3、5 → 情景 1、2、3" in text
+
+
+def test_render_scenario_diff_refuses_to_subtract_different_objectives():
+    base_ir = {
+        "entities": {"J": {"size": 2, "ids": ["A", "B"]}},
+        "objective": {"block_id": "objective_a", "sense": "minimize"},
+    }
+    scen_ir = {
+        "entities": {"J": {"size": 2, "ids": ["A", "B"]}},
+        "objective": {"block_id": "objective_b", "sense": "minimize"},
+    }
+    text = render_scenario_diff(
+        base_ir,
+        scen_ir,
+        {"y[0]": 1.0},
+        {"y[1]": 1.0},
+        base_objective=100.0,
+        scen_objective=80.0,
+        status="Optimal",
+    )
+
+    assert "目标块不同，目标值不可直接比较" in text
+    assert "100 → 80" not in text
+    assert "新增 B" in text
+    assert "关闭 A" in text
+
+
+def test_render_scenario_diff_omits_numbers_when_not_optimal():
+    ir = {"objective": {"block_id": "objective_a", "sense": "minimize"}}
+
+    text = render_scenario_diff(
+        ir,
+        ir,
+        {"y[0]": 1.0},
+        {"y[0]": 0.0},
+        base_objective=10.0,
+        scen_objective=None,
+        status="Infeasible",
+    )
+
+    assert "状态：不可行；无目标值，不计算差异。" in text
+    assert "目标值：" not in text
 
 
 def test_cflp_demand_override_is_priced_by_the_unit_rate():
@@ -200,6 +313,8 @@ class TestSolveIrTool:
                 base.artifact_id, {"p": 2}, name="p2"
             )
         )
+        assert out["ok"] is True
+        assert set(out["patch"]) == {"artifact_id", "name", "revision"}
         patch_id = out["patch"]["artifact_id"]
 
         assert patch_id.startswith("patch_")
@@ -208,12 +323,117 @@ class TestSolveIrTool:
             model_artifact_id=patch_id, name="p2"
         )
         assert "[RESULT] Objective: 2400" in solve_out
+        assert "应用的覆盖：p=2" in solve_out
+        assert "无（基准）" not in solve_out
         linked = [
             item
             for item in store.list_solves()
             if item.model_ref is not None and item.model_ref.artifact_id == patch_id
         ]
         assert linked
+        assert linked[-1].overrides == {"p": 2}
+
+    def test_patch_scenario_reports_overrides_and_skips_the_assignment_table(self, tmp_path):
+        """cappmed_1 的 p=6 补丁：覆盖回填、报表按情景裁剪、决策摘要用 1-based。"""
+        report = validate_problem_ir(_model_ir("cappmed_1"))
+        store = ArtifactStore(tmp_path)
+        base = store.save_model_artifact(report, name="baseline", kind="baseline")
+        patch_out = json.loads(
+            CreateModelPatchTool(workspace_dir=tmp_path).forward(
+                base.artifact_id, {"p": 6}, name="p6"
+            )
+        )
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=patch_out["patch"]["artifact_id"], name="p6"
+        )
+
+        assert len(output) < 500
+        assert "应用的覆盖：p=6" in output
+        assert "无（基准）" not in output
+        assert "[RESULT] Objective: 591" in output
+        assert "分配关系" not in output
+        assert "开设 [3, 12, 19, 21, 38, 48]" in output
+        solve = store.list_solves()[-1]
+        assert solve.overrides == {"p": 6}
+
+    def test_patch_scenario_diff_uses_entity_ids(self, tmp_path):
+        """p=3 → p=4：只新增 A；A/E 是 J 的实体名，对应 1-based 第 1/5 个设施。"""
+        output, store = _solve_patch_scenario(tmp_path, "p_median_community", {"p": 4}, name="p4")
+
+        assert "**情景差异（相对基准）**" in output
+        assert "2210 → 2050" in output
+        assert "−160" in output
+        assert "−7.2%" in output
+        assert "- 开设：新增 A（基准 B、C、E → 情景 A、B、C、E）" in output
+        assert "分配：1 个需求点改派（1）" in output
+        solve = next(item for item in store.list_solves() if item.overrides == {"p": 4})
+        assert "2210 → 2050" in solve.result["text"]
+
+    def test_patch_scenario_diff_on_the_orlib_instance(self, tmp_path):
+        """cappmed_1 没有实体 id，差异按 1-based 名称列出。"""
+        output, _ = _solve_patch_scenario(tmp_path, "cappmed_1", {"p": 6}, name="p6")
+
+        assert "713 → 591" in output
+        assert "新增 3、38" in output
+        assert "关闭 10" in output
+        assert "分配：14 个需求点改派（3、7、10、11、13、17、23、25 等）" in output
+
+    def test_infeasible_patch_scenario_has_no_diff_numbers(self, tmp_path):
+        output, _ = _solve_patch_scenario(tmp_path, "cappmed_1", {"p": 4}, name="p4")
+
+        assert "状态：不可行；无目标值，不计算差异。" in output
+        assert "目标值：" not in output
+
+    def test_structural_scenario_has_no_diff(self, tmp_path):
+        base_report = validate_problem_ir(_model_ir("p_median_community"))
+        force_report = validate_problem_ir(_model_ir("p_median_force_open"))
+        store = ArtifactStore(tmp_path)
+        base = store.save_model_artifact(base_report, name="baseline", kind="baseline")
+        SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=base.artifact_id, name="baseline"
+        )
+        scenario = store.save_model_artifact(force_report, name="force_open", kind="scenario")
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=scenario.artifact_id, name="force_open"
+        )
+
+        assert "情景差异" not in output
+
+    def test_invalid_patch_output_keeps_valid_and_errors(self, tmp_path):
+        report = validate_problem_ir(_model_ir("p_median_community"))
+        base = ArtifactStore(tmp_path).save_model_artifact(report, name="baseline", kind="baseline")
+
+        out = json.loads(
+            CreateModelPatchTool(workspace_dir=tmp_path).forward(
+                base.artifact_id, {"p": 6}, name="p6"
+            )
+        )
+
+        assert set(out["patch"]) == {
+            "artifact_id",
+            "name",
+            "revision",
+            "valid",
+            "errors",
+        }
+        assert out["patch"]["valid"] is False
+        assert out["patch"]["errors"] == ["p=6 超过候选设施数 |J|=5"]
+
+    def test_rejects_solving_the_base_model_under_a_patch_name(self, tmp_path):
+        report = validate_problem_ir(_model_ir("p_median_community"))
+        store = ArtifactStore(tmp_path)
+        base = store.save_model_artifact(report, name="baseline", kind="baseline")
+        CreateModelPatchTool(workspace_dir=tmp_path).forward(base.artifact_id, {"p": 2}, name="p2")
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=base.artifact_id, name="p2"
+        )
+
+        assert "无法求解" in output
+        assert "参数补丁" in output
+        assert "不能求解它的基座模型" in output
 
     def test_applies_overrides_written_as_a_python_dict(self, tmp_path):
         """代码块里直接传 Python dict 是正常写法，不必先 json.dumps。"""

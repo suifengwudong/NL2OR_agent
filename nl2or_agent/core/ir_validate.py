@@ -175,18 +175,30 @@ def _check_entities(normalized_ir: dict[str, Any], errors: list[str]) -> dict[st
         "availability",
     ):
         values = params.get(key)
-        if n_i and n_j and isinstance(values, list) and values and isinstance(values[0], list):
-            shape = (len(values), len(values[0]))
-            if shape != (n_i, n_j):
-                report(f"参数 {key} 的维度 {shape[0]}x{shape[1]} 与 |I|x|J|={n_i}x{n_j} 不符")
+        if not (n_i and n_j and key in params):
+            continue
+        if not (
+            isinstance(values, list) and values and all(isinstance(row, list) for row in values)
+        ):
+            report(f"参数 {key} 必须是 {n_i}x{n_j} 的二维列表")
+            continue
+        shape = (len(values), len(values[0]))
+        if shape != (n_i, n_j):
+            report(f"参数 {key} 的维度 {shape[0]}x{shape[1]} 与 |I|x|J|={n_i}x{n_j} 不符")
 
     values = params.get("facility_distance")
-    if n_j and isinstance(values, list) and values and isinstance(values[0], list):
-        shape = (len(values), len(values[0]))
-        if shape != (n_j, n_j):
-            report(
-                f"参数 facility_distance 的维度 {shape[0]}x{shape[1]} 与 |J|x|J|={n_j}x{n_j} 不符"
-            )
+    if n_j and "facility_distance" in params:
+        if not (
+            isinstance(values, list) and values and all(isinstance(row, list) for row in values)
+        ):
+            report(f"参数 facility_distance 必须是 {n_j}x{n_j} 的二维列表")
+        else:
+            shape = (len(values), len(values[0]))
+            if shape != (n_j, n_j):
+                report(
+                    f"参数 facility_distance 的维度 {shape[0]}x{shape[1]} "
+                    f"与 |J|x|J|={n_j}x{n_j} 不符"
+                )
 
     for key in ("forced_open", "forced_closed"):
         for item in params.get(key) or []:

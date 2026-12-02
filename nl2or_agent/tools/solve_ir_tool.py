@@ -17,8 +17,8 @@ from core.block_model import (
 from core.block_model import solve_ir as solve_problem_ir
 from core.ir_validate import validate_problem_ir
 from core.problem_ir import ProblemIR, fingerprint
-from core.report import default_report_spec, render_report
-from utils.artifact_store import ArtifactError, ArtifactStore, ModelRef
+from core.report import default_report_spec, render_report, render_scenario_diff
+from utils.artifact_store import ArtifactError, ArtifactStore, ModelArtifact, ModelRef
 from utils.session import get_session, save_code_file
 
 _SCRIPT_NAME = "solver_from_ir.py"
@@ -32,6 +32,40 @@ def _numeric_variables(variables: dict[str, Any] | None) -> dict[str, float]:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def _scenario_diff(
+    store: ArtifactStore,
+    artifact: ModelArtifact | None,
+    scen_ir: dict[str, Any],
+    scen_vars: dict[str, Any],
+    *,
+    scen_objective: float | None,
+    status: str,
+) -> str:
+    """Diff a patch solve against the latest optimal solve of its base model."""
+    if artifact is None or not artifact.is_patch or artifact.base_model_ref is None:
+        return ""
+    try:
+        base_artifact = store.load_model_artifact(artifact.base_model_ref.artifact_id)
+        base_solve = store.latest_solve_for_model(base_artifact.artifact_id)
+        if base_solve is None or base_solve.ir_fingerprint != base_artifact.fingerprint:
+            return ""
+        base_variables = base_solve.result.get("variables")
+        if not isinstance(base_variables, dict):
+            # Text-only legacy solves carry no structured decisions to compare.
+            return ""
+        return render_scenario_diff(
+            store.effective_ir(base_artifact),
+            scen_ir,
+            _numeric_variables(base_variables),
+            _numeric_variables(scen_vars),
+            base_objective=base_solve.objective,
+            scen_objective=scen_objective,
+            status=status,
+        )
+    except ArtifactError:
+        return ""
 
 
 class SolveIrTool(Tool):
@@ -89,6 +123,13 @@ class SolveIrTool(Tool):
             base_model = None
             if model_artifact_id:
                 artifact = store.load_model_artifact(model_artifact_id)
+                if name and not artifact.is_patch:
+                    named = store.get_current_model(name)
+                    if named is not None and named.is_patch:
+                        raise ValueError(
+                            f"名称 {name} 属于参数补丁 {named.artifact_id}；"
+                            "参数情景必须用该补丁求解，不能求解它的基座模型"
+                        )
                 if overrides_json:
                     raise ValueError("指定 model_artifact_id 时不要再传 overrides；补丁已包含覆盖")
                 normalized = store.effective_ir(artifact)
@@ -96,6 +137,9 @@ class SolveIrTool(Tool):
                     parsed = ProblemIR.parse(ir_json)
                     if fingerprint(parsed.data) != artifact.fingerprint:
                         raise ValueError("ir_json 与 model_artifact_id 的指纹不一致")
+                if artifact.is_patch:
+                    # 补丁情景的覆盖来自 artifact，而不是调用参数。
+                    overrides = dict(artifact.overrides)
                 solved = ProblemIR(normalized)
                 base = solved
             else:
@@ -128,17 +172,32 @@ class SolveIrTool(Tool):
         spec = default_report_spec(solved.data)
         if overrides:
             spec["tables"] = ["objective_breakdown"]
-        solution_text = format_solution(result, overrides)
+        solution_text = format_solution(result, overrides, ir=solved.data)
         report_text = render_report(solved.data, result, spec=spec)
-        parts = [describe_model(base.data), solution_text, report_text]
+        scenario_diff = _scenario_diff(
+            store,
+            artifact,
+            solved.data,
+            result.variables,
+            scen_objective=result.objective,
+            status=result.status,
+        )
+        parts = [describe_model(base.data), solution_text]
+        if scenario_diff:
+            parts.append(scenario_diff)
+        parts.append(report_text)
 
         solve_artifact = None
         try:
+            stored_parts = [solution_text]
+            if scenario_diff:
+                stored_parts.append(scenario_diff)
+            stored_parts.append(report_text)
             solve_artifact = store.save_solve_artifact(
                 solved.data,
                 status=result.status,
                 objective=result.objective,
-                text=f"{solution_text}\n\n{report_text}",
+                text="\n\n".join(stored_parts),
                 name=name or None,
                 model_artifact_id=artifact.artifact_id if artifact is not None else None,
                 variables=_numeric_variables(result.variables),

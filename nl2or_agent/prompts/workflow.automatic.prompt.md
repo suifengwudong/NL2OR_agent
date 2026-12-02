@@ -23,6 +23,8 @@ exactly one `final_answer`.
 - Fall back to `run_solver(""" ... """)` only when `solve_ir` reports that a block has no executable
   semantics, or when the user explicitly asks for hand-written code. Then a failed run does not end the
   step: fix the script from its stderr and call `run_solver` again in the same turn.
+- If the request includes what-if scenarios (parameter or structural), follow the What-if protocol
+  above and finish them in this same turn.
 - Never report a solution you have not obtained from `solve_ir` or `run_solver`.
 
 ### Step 3 — FINAL ANSWER

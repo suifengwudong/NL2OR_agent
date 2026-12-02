@@ -33,7 +33,7 @@ flowchart TD
     user((用户)) <--> interactCore
     modelParser <--> modelBank[模型库]
     solverInterface <--> solver[求解器]
-    codeGen <--> localStorage[本地存储]
+    codeGen <--> localStorage[本地会话存储]
     ir <--> localStorage
     subgraph backEnd[后端/知识库]
         direction TB
@@ -51,7 +51,7 @@ sequenceDiagram
     participant IR as Problem IR（中间表示）
     participant LLM as LLM
     participant CodeGenerator as 代码生成器
-    participant LocalStorage as 本地存储
+    participant LocalStorage as 本地会话存储
     participant ModelParser as 模型库接口
     participant SolverInterface as 求解器接口
     participant ModelBank as 模型库
@@ -102,8 +102,8 @@ sequenceDiagram
 下面阐述各个模块的行为：
 1. 交互核心：负责与所有的模块进行交互，主要交互对象分为三类：用户、LLM、处理模块（中间表示、模型库接口、求解器接口、代码生成器、本地存储）。交互核心的主要职责是协调各个模块之间的交互，确保系统能够顺利地完成用户的请求。最关键的是保证信息流的完整（即**有出有入**），并且在必要时进行**追问**以获取更多信息。
 2. LLM：负责解析用户输入的自然语言问题，可以是远端调用（个人推荐），也可以是本地部署。这里主要是想运用大模型的语义理解能力来解析用户的输入（代替死板的规则解析）。
-3. 代码生成器：负责将 Problem IR 与模型信息转换成具体求解器可执行的代码或适配指令，并且将其存储到本地存储中。这里说的指令像方法接口，此处的设计是为了能够在不同的求解器之间进行适配（即不同求解器可能需要不同的输入格式）。总而言之，其更像是一个抽象层，负责将中间表示转换成求解器能够接受的输入。
-4. 本地存储：负责存储用户的对话历史、生成的代码/指令以及相关信息。可以采用数据库或者文件系统来实现（其实我觉的文件系统就够用了，不上大量的话不需要数据库）。
+3. 代码生成器：负责将 Problem IR 与模型信息转换成具体求解器可执行的代码或适配指令，并且将其存储到本地会话存储中。这里说的指令像方法接口，此处的设计是为了能够在不同的求解器之间进行适配（即不同求解器可能需要不同的输入格式）。总而言之，其更像是一个抽象层，负责将中间表示转换成求解器能够接受的输入。
+4. 本地会话存储：负责存储用户的对话历史、生成的代码/指令以及相关信息。可以采用数据库或者文件系统来实现（其实我觉的文件系统就够用了，不上大量的话不需要数据库）。
 5. 模型库接口：负责与模型库进行交互，查询相关的模型信息。
 6. 求解器接口：负责与求解器进行交互，调用求解器进行求解，并返回求解结果。
 7. 模型库：负责存储各种模型的信息，可以是预先定义好的模型，也可以是用户添加的模型（必须要符合模型的规则以及“人类经验”的条件，也就是不能随意的添加，但必须要有这么个功能）。模型库的设计需要考虑到模型的分类、检索以及更新等功能。【具体的设计需要更多的实验】
@@ -188,7 +188,7 @@ flowchart TD
 |-----------|-------------|------|
 | 用户输入自然语言问题 | `run_turn(user_input, session_id, mode)` | `agents/runtime.py` |
 | 解析问题并组织数据发送 | `CodeAgent` 内置多步推理 + `LiteLLMModel` | `hamlet.core` |
-| 返回并维护中间表示，追问用户 | `validate_problem_ir` 归一化并校验 Problem IR；报告与模型快照写入会话目录；Agent 输出文本（占位符由运行时展开）在 CLI/Gradio 回显 | `tools/ir_tools.py` / `core/ir_validate.py` / `agents/runtime.py` |
+| 返回并维护中间表示，追问用户 | `validate_problem_ir` 归一化并校验 Problem IR；报告与模型快照写入会话目录；Agent 输出文本（占位符由运行时展开）在 CLI/NiceGUI 回显 | `tools/ir_tools.py` / `core/ir_validate.py` / `agents/runtime.py` |
 | 中间表示作为跨模块契约 | `entities`、`parameters`、`objective`、`constraint_blocks`、`custom_constraints` 由模型库匹配、求解、报表与数学模型共同消费 | `core/ir_*.py` |
 | 请求相关模型信息 | `search_model_library(keywords)` → `describe_model(model_id)` 两阶段 | `tools/model_library_tool.py` |
 | 查询模型库 | 读取 `data/model_bank/{models,constraint_blocks}.json` | `core/model_library.py` |
@@ -204,5 +204,5 @@ cd nl2or_agent
 uv sync                          # 安装依赖
 cp .env.example .env             # 配置 API Key
 uv run python main.py            # CLI 模式
-uv run python main.py --mode web # Gradio 界面
+uv run python main.py --mode web # NiceGUI 界面
 ```

@@ -53,7 +53,7 @@ uv run python main.py --agent-mode automatic
 
 ```bash
 uv run pytest tests/                # 集成测试
-uv run python main.py --mode web    # Gradio 界面，说明见「使用 Gradio GUI」
+uv run python main.py --mode web    # NiceGUI 界面，说明见「使用 NiceGUI 界面」
 ```
 
 ## Benchmark 评测与结果
@@ -125,7 +125,9 @@ nl2or_agent/
 │
 ├── web/
 │   ├── __init__.py
-│   ├── app.py              # Gradio 界面接线、对话轮次与 Agent 缓存
+│   ├── app.py              # NiceGUI 页面、对话轮次、流式步骤与 Agent 缓存
+│   ├── markdown.py         # Markdown 渲染与 LaTeX 保护（KaTeX）
+│   ├── theme.py            # 页面样式与 KaTeX 注入
 │   └── views.py            # 会话视图：模型对照与代码文件的取值与渲染
 │
 └── prompts/
@@ -148,7 +150,7 @@ nl2or_agent/
 | 情景求解接口 | `Tool` 子类 | `tools/solve_ir_tool.py` — `SolveIrTool`（按 IR 求解单个情景，不写脚本） |
 | 代码生成器 | `CodeAgent` 内置 | CodeAgent 自带 Python 代码生成与执行能力 |
 | 本地存储 | 文件系统 | `data/workspace/sessions/<会话>/`，保存模型记录与求解脚本 |
-| 用户界面 | Gradio | `web/app.py` — 自建 Gradio 聊天界面 + `main.py --mode web` |
+| 用户界面 | NiceGUI | `web/app.py` — 自建 NiceGUI 工作台 + `main.py --mode web` |
 
 ### 模块职责划分
 
@@ -295,7 +297,7 @@ class MyTool(Tool):
 编辑 `data/model_bank/models.json`，按现有格式添加新条目。字段说明：
 
 - `id`: 唯一标识符
-- `class`: 问题分类，如 `location_problem`、`knapsack`、`general`
+- `class`: 问题分类：`location_problem`（选址类，含 P-Median、P-Center、集合覆盖、最大覆盖、UFLP/CFLP、分散等）、`knapsack`（0-1 背包）、`general`（通用 LP/ILP、运输、指派等）
 - `inherits`: 需要继承骨架时填写父族 id，如 `location_problem`
 - `blocks`: 该模型自身的约束块 id 列表
 - `objective_block`: 目标块 id
@@ -305,33 +307,35 @@ class MyTool(Tool):
 
 约束块的数学形式、参数与可执行语义分别登记在 `constraint_blocks.json` 与 `core/block_model.py`。
 
-### 使用 Gradio GUI
+### 使用 NiceGUI 界面
 
 ```bash
-uv run python main.py --mode web
+uv run python main.py --mode web                 # 默认 127.0.0.1:8080，并打开浏览器
+uv run python main.py --mode web --port 8090 --no-browser
 ```
 
-Web 界面支持聊天交互、求解器文件列表查看与会话级隔离（每个浏览器标签页一个独立 agent 实例）。
-界面顶部的「模式」选择器在 `interactive` 与 `automatic` 之间切换，切换只替换系统提示词中的工作流部分，会话记忆保持。`--agent-mode` 决定界面打开时选中的模式。
+界面是本地单用户工作台：左侧历史会话抽屉、右侧对话 / 模型 / 代码三个视图，支持深色模式与 KaTeX 公式渲染。
+每个浏览器标签页一个独立 agent 实例；顶部模式切换只替换系统提示词中的工作流部分，会话记忆保持。`--agent-mode` 决定界面打开时选中的模式。
 
-三个标签页：
+| 视图 | 内容 |
+|------|------|
+| 对话 | 流式显示 agent 的规划、工具调用、代码与观察，结束后给出最终答复；Ctrl+Enter 发送；历史会话可搜索、加载，继续对话时恢复可见对话记忆 |
+| 模型 | 模型 / 求解 / 补丁 / 未校验统计卡；模型版本下拉；artifact 元数据、逐块对照、目标函数、校验信息、KaTeX 数学模型、关联求解与原始 IR |
+| 代码 | agent 写出的求解脚本：文件列表、CodeMirror 编辑、保存、原地重跑，输出含 `[RESULT] Objective: <值>`；可查看全部会话的求解文件 |
 
-| 标签页 | 内容 |
-|--------|------|
-| 对话 | 聊天、模式选择；提交后自动刷新模型视图；「历史会话」可刷新、选择并加载旧会话，继续对话时恢复可见对话记忆 |
-| 模型 | 会话级模型 artifact 汇总（模型 / 类型 / 校验 / 求解 / 目标值 / 时间），下拉选择具体模型；详情含归一化 IR 与模板的逐块对照、目标块与方向、库外规则、校验错误、数学模型和关联求解；未校验的直接写入文件单独标记。「打开模型会话位置」用系统文件管理器打开当前会话目录 |
-| 代码 | agent 写出的求解脚本：选择、编辑、保存、原地重跑，输出含 `[RESULT] Objective: <值>` |
+> 数学公式由 KaTeX 渲染，默认从 jsDelivr 加载资源；完全离线部署时把 `web/theme.py` 中的 CDN 地址换成本地静态文件即可。
 
 ## 计划
 
 - [x] **主循环模块撰写**：进行试验性质 User - 交互核心 - LLM 模块初步开发，验证核心流程的可行性与效果；
 - [x] **验证核心求解闭环**：通过配置环境、修复沙箱与提示词格式，使得基础求解能力可用；
-- [x] **前端增强**：在 Gradio 聊天界面上补充模型逐块对照与代码查看、重跑。
+- [x] **前端增强**：在 NiceGUI 工作台上补充模型逐块对照、代码查看与原地重跑，并把 agent 的中间步骤流式展示出来。
 
 > 结构实现可以参考 `../docs/DESIGN.md` 中的设计方案（由于由大模型生成，不保证对），具体细节可根据实际开发进度进行调整与优化。
 
 ## 更新记录
 
+- **2026-12-02** Web 界面从 Gradio 迁移到 NiceGUI：应用壳层（历史抽屉、状态顶栏、深色模式）、对话 / 模型 / 代码三视图、流式 agent 步骤、KaTeX 公式渲染（`web/markdown.py` 保护 LaTeX 不被 Markdown 解析器转义）、模型统计卡与版本选择、CodeMirror 脚本编辑；`agents/runtime.py` 新增 `on_event` 流式回合；`main.py` 新增 `--host` / `--port` / `--no-browser`。
 - **2026-11-26** 模型从 Session 属性升级为会话 artifact：`utils/artifact_store.py` 采用最简扁平布局 `artifacts/model_<id>.json` / `patch_<id>.json` / `solve_<id>.json` / `state.json`，不做 index、指针目录或 answers/imports；完整模型只存 `report`、`normalized_ir` 落盘前去 prose/空参数（指纹不变），新会话不再写旧 `model.json`；新增 `create_model_patch` 只存参数 delta（base + overrides），`solve_ir` 只求解、不建模型；`validate_problem_ir` / `solve_ir` 返回 artifact 元数据并按指纹关联；`[MODEL_MATH:name]` / `[SOLVE_RESULT:name]` 支持命名引用，回答引用内联到 `conversation.jsonl`；模型 tab 显示模型/补丁汇总、版本与关联求解；旧 `model.json` / `solve_result.json` 只读兼容。
 - **2026-11-13** 修正「模型已变更」误报：`fixed_cost`/`demand` 等按键数据按实体顺序归一为列表；指纹改为只哈希可执行模型内容（忽略说明文字、块顺序、`missing_data`），并对 `[MODEL_MATH\]` 这类转义占位符做展开容忍。提示词新增「缺数据先反问」规则：必需数据缺失时不建模、不填占位，先列出缺失项；同时要求每条消息为单个 python 块、答复放在 `final_answer` 内。
 - **2026-11-13** 模型输出解析加固：`_patch_hamlet_code_parsing` 在原始解析失败后依次解包 DSML 原生调用、裁掉空 Early Stop 段、按序合并多个代码块、兜底裸代码；提示词补充「代码不要携带 LaTeX 转义」。

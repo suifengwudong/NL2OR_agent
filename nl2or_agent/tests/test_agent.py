@@ -12,6 +12,18 @@ from core.ir_catalog import load_block_catalog
 from core.prompt_loader import AGENT_MODES, load_system_prompt
 from hamlet.core import CodeAgent
 
+# 提示词预算：what-if 协议收敛后 interactive 约 15.7k 字符、automatic 约 15.6k，
+# 留少量余量；超过预算说明又有规则被重复写进提示词。
+_INTERACTIVE_PROMPT_BUDGET = 15_850
+_AUTOMATIC_PROMPT_BUDGET = 15_700
+
+
+def _what_if_section(prompt: str) -> str:
+    """Return the single authoritative What-if section of *prompt*."""
+    start = prompt.index("## What-if")
+    end = prompt.index("\n## ", start + 1)
+    return prompt[start:end]
+
 
 # ---------------------------------------------------------------------------
 # load_system_prompt tests
@@ -100,6 +112,62 @@ class TestLoadSystemPrompt:
             assert "solve_ir" in prompt
             assert "solve_ir" in prompt.split("Fall back to `run_solver")[0]
             assert "without executable semantics" in prompt
+
+    def test_what_if_protocol_is_stated_once_and_follows_the_patch_flow(self):
+        for mode in AGENT_MODES:
+            prompt = load_system_prompt(mode)
+            assert prompt.count("## What-if") == 1
+            assert prompt.count("create_model_patch(base_model_id=") == 1
+            section = _what_if_section(prompt)
+            assert "Baseline first (`solve_ir(ir)`)" in section
+            assert "create_model_patch(base_model_id=" in section
+            assert "solve_ir(model_artifact_id=<patch_id>" in section
+            assert 'validate_problem_ir(ir, name="cap400", kind="scenario")' in section
+            assert "solve_ir(model_artifact_id=<model_id>" in section
+            assert "Do not re-validate the baseline" in section
+            assert "those solves are unassociated" in section
+            assert "[MODEL_MATH:name]" in section
+            assert "An infeasible scenario gets no objective value" in section
+            assert "Never compare across baseline versions or different objective blocks" in section
+
+    def test_what_if_protocol_is_not_repeated_in_the_workflows(self):
+        for mode in AGENT_MODES:
+            workflow = load_system_prompt(mode).split("## Workflow", 1)[-1]
+            assert "create_model_patch(" not in workflow
+            assert "solve_ir(model_artifact_id=" not in workflow
+
+    def test_outdated_what_if_advice_is_gone(self):
+        for mode in AGENT_MODES:
+            prompt = load_system_prompt(mode)
+            assert "once per override set" not in prompt
+            assert "tabulate the `[RESULT]` values yourself" not in prompt
+            assert "Use that only for throwaway comparisons" not in prompt
+            assert "what_if" not in prompt
+            assert "Appendix: what_if" not in prompt
+            assert "what_if manual" not in prompt
+            assert "what-if manual" not in prompt.lower()
+
+    def test_interactive_what_if_turn_rules(self):
+        prompt = load_system_prompt("interactive")
+
+        assert "Several scenarios given in one turn" in prompt
+        assert "do not confirm them one by one" in prompt
+        assert "ask for the parameter and value first" in prompt
+        assert "reuses the baseline solve" in prompt
+        assert "validate_problem_ir(ir, baseline=True)" in prompt
+        assert "revise=True" in prompt
+        assert "[SOLVE_RESULT:name]" in prompt
+
+    def test_automatic_what_if_finishes_in_one_turn(self):
+        assert "finish them in this same turn" in load_system_prompt("automatic")
+
+    def test_what_if_prompt_budget(self):
+        interactive = load_system_prompt("interactive")
+        automatic = load_system_prompt("automatic")
+
+        assert len(interactive) <= _INTERACTIVE_PROMPT_BUDGET
+        assert len(automatic) <= _AUTOMATIC_PROMPT_BUDGET
+        assert 700 <= len(_what_if_section(interactive)) <= 1000
 
 
 # ---------------------------------------------------------------------------

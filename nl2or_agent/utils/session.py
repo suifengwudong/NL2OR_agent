@@ -260,7 +260,7 @@ _tls = threading.local()
 def get_session(session_id: str | None = None) -> Session:
     """Get or create the **current thread's** session.
 
-    Thread-safe: each thread / Gradio request gets its own Session instance
+    Thread-safe: each thread / web request gets its own Session instance
     via ``threading.local``, avoiding cross-user contamination.
     """
     current: Session | None = getattr(_tls, "session", None)

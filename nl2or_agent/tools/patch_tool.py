@@ -76,23 +76,19 @@ class CreateModelPatchTool(Tool):
             )
         except (ArtifactError, ValueError) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
-        return json.dumps(
-            {
-                "ok": True,
-                "patch": {
-                    "artifact_id": patch.artifact_id,
-                    "name": patch.name,
-                    "revision": patch.revision,
-                    "fingerprint": patch.fingerprint,
-                    "base_model_ref": patch.base_model_ref.to_dict()
-                    if patch.base_model_ref
-                    else None,
-                    "validation": patch.validation,
-                },
+        payload: dict[str, Any] = {
+            "ok": True,
+            "patch": {
+                "artifact_id": patch.artifact_id,
+                "name": patch.name,
+                "revision": patch.revision,
             },
-            ensure_ascii=False,
-            indent=2,
-        )
+        }
+        validation = patch.validation or {}
+        if not validation.get("valid"):
+            payload["patch"]["valid"] = False
+            payload["patch"]["errors"] = list(validation.get("errors") or [])
+        return json.dumps(payload, ensure_ascii=False)
 
     def _root(self) -> Path:
         return self._workspace if self._workspace is not None else get_session().workspace

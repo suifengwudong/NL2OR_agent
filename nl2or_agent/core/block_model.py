@@ -518,7 +518,35 @@ def objective_close(value: float, expected: float, tol: float = 1e-6) -> bool:
     return abs(value - expected) <= tol * max(1.0, abs(expected))
 
 
-def summarize_decisions(variables: dict[str, float]) -> str:
+# Point variables whose index maps to an entity list; edge variables are counted only.
+_POINT_ENTITY_KEYS = {"y": "J", "z": "I", "x1": "I"}
+
+
+def _entity_labels(ir: dict[str, Any] | None, key: str) -> list[str]:
+    """Entity ids for *key*, or empty when the IR has no ids."""
+    if not ir:
+        return []
+    entry = (ir.get("entities") or {}).get(key) or {}
+    ids = entry.get("ids") or []
+    return [str(item) for item in ids]
+
+
+def _point_label(name: str, entry: str, ir: dict[str, Any] | None) -> str:
+    """Map a 0-based variable index to its entity id; fall back to 1-based."""
+    entity_key = _POINT_ENTITY_KEYS.get(name)
+    if entity_key is None:
+        return entry
+    try:
+        index = int(entry)
+    except ValueError:
+        return entry
+    labels = _entity_labels(ir, entity_key)
+    if 0 <= index < len(labels):
+        return labels[index]
+    return str(index + 1)
+
+
+def summarize_decisions(variables: dict[str, float], ir: dict[str, Any] | None = None) -> str:
     """Compact decision summary, grouped by variable name (no per-family branches)."""
     scalars: list[str] = []
     groups: dict[str, list[str]] = {}
@@ -532,7 +560,7 @@ def summarize_decisions(variables: dict[str, float]) -> str:
     parts = list(scalars)
     for name, entries in sorted(groups.items()):
         label = _VARIABLE_LABELS.get(name, name)
-        points = [entry for entry in entries if "," not in entry]
+        points = [_point_label(name, entry, ir) for entry in entries if "," not in entry]
         edges = [entry for entry in entries if "," in entry]
         if points:
             parts.append(f"{label} [{', '.join(points)}]")
@@ -541,7 +569,12 @@ def summarize_decisions(variables: dict[str, float]) -> str:
     return "；".join(parts) if parts else "—"
 
 
-def format_solution(result: SolveResult, applied: dict[str, Any] | None = None) -> str:
+def format_solution(
+    result: SolveResult,
+    applied: dict[str, Any] | None = None,
+    *,
+    ir: dict[str, Any] | None = None,
+) -> str:
     """Render one solved scenario as plain text for the agent to read and tabulate."""
     status = _STATUS_TEXT.get(result.status, result.status)
     if applied:
@@ -556,7 +589,7 @@ def format_solution(result: SolveResult, applied: dict[str, Any] | None = None) 
     if result.status == "Optimal" and result.objective is not None:
         # 与 run_solver 用同一行格式，最终答复里的目标值都取自它
         lines.append(f"[RESULT] Objective: {format_number(result.objective)}")
-        lines.append(f"决策：{summarize_decisions(result.variables)}")
+        lines.append(f"决策：{summarize_decisions(result.variables, ir)}")
     else:
         lines.append(f"[NOTE] 该情景没有最优解（{status}），不要为它编造目标值。")
     return "\n".join(lines)

@@ -234,6 +234,18 @@ class TestExpandArtifactPlaceholders:
         assert manifest.model_refs["baseline"] == model.artifact_id
         assert manifest.solve_refs["baseline"] == solve.artifact_id
 
+    def test_placeholder_with_an_empty_name_suffix_uses_the_baseline(self, session):
+        from core.output_format import expand_placeholders
+
+        _baseline_artifacts(session)
+
+        text = expand_placeholders("[MODEL_MATH:]\n[SOLVE_RESULT:]", session)
+
+        assert "## 数学模型" in text
+        assert "Objective: 2210" in text
+        assert "[MODEL_MATH" not in text
+        assert "[SOLVE_RESULT" not in text
+
     def test_named_placeholders_resolve_the_named_artifacts(self, session):
         from core.output_format import expand_placeholders
 
@@ -260,6 +272,35 @@ class TestExpandArtifactPlaceholders:
 
         assert "cap400 result" in text
         assert manifest.model_refs["cap400"] == scenario.artifact_id
+        assert manifest.solve_refs["cap400"] == solve2.artifact_id
+
+    def test_named_solve_resolves_without_named_model(self, session):
+        """参数情景只引用 [SOLVE_RESULT:name] 时也能解析（不贴模型数学）。"""
+        from core.output_format import expand_placeholders
+
+        store = ArtifactStore(session)
+        report1 = _pmedian_report()
+        report2 = _pmedian_report([[1, 5], [5, 1]])
+        store.save_model_artifact(report1, name="baseline", kind="baseline")
+        store.save_model_artifact(report2, name="cap400")
+        store.save_solve_artifact(
+            report1["normalized_ir"],
+            status="Optimal",
+            objective=2210,
+            text="baseline result",
+        )
+        solve2 = store.save_solve_artifact(
+            report2["normalized_ir"],
+            status="Optimal",
+            objective=42,
+            text="cap400 result",
+        )
+
+        manifest = AnswerManifest(session_id=session.session_id)
+        text = expand_placeholders("[SOLVE_RESULT:cap400]", session, manifest)
+
+        assert text == "cap400 result"
+        assert manifest.model_refs == {}
         assert manifest.solve_refs["cap400"] == solve2.artifact_id
 
     def test_named_solve_must_match_the_named_model(self, session):

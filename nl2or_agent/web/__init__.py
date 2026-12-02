@@ -1,4 +1,4 @@
-"""NL2OR web GUI — Gradio-based interface."""
+"""NL2OR web GUI — NiceGUI-based interface."""
 
 from .app import create_ui, launch_web
 

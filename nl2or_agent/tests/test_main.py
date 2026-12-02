@@ -194,7 +194,7 @@ class TestRunCli:
 
 
 class TestRunWeb:
-    def test_run_web_launches_gradio(self):
+    def test_run_web_launches_nicegui(self):
         """Verify _run_web calls launch_web with a mode-aware agent factory."""
         from main import _run_web
 
@@ -317,40 +317,72 @@ class TestRunAgentTurn:
 
 
 class TestCreateUi:
-    def test_mode_selector_default_and_choices(self):
-        import gradio as gr
-
+    def test_create_ui_registers_a_page_builder(self):
         from web.app import create_ui
 
-        ui = create_ui(lambda mode: None, default_mode="automatic")
-        radios = [b for b in ui.blocks.values() if isinstance(b, gr.Radio)]
+        builder = create_ui(lambda mode: None, default_mode="automatic")
 
-        assert len(radios) == 1
-        assert radios[0].value == "automatic"
-        assert [c[1] for c in radios[0].choices] == ["interactive", "automatic"]
+        assert callable(builder)
 
-    def test_ui_exposes_model_and_code_views(self):
-        import gradio as gr
+    def test_markdown_keeps_latex_and_code(self):
+        from web.markdown import render_markdown
 
-        from web.app import create_ui
-
-        ui = create_ui(lambda mode: None)
-        blocks = list(ui.blocks.values())
-        tab_labels = [b.label for b in blocks if isinstance(b, gr.Tab)]
-
-        assert tab_labels == ["对话", "模型", "代码"]
-        assert any(isinstance(b, gr.Code) and b.language == "python" for b in blocks)
-        assert any(isinstance(b, gr.Code) and b.language == "json" for b in blocks)
-        assert any(
-            isinstance(b, gr.Button) and getattr(b, "value", "") == "打开模型会话位置"
-            for b in blocks
+        rendered = render_markdown(
+            "约束 $x_{ij} \\in \\{0,1\\}$\n\n"
+            "$$\n\\min \\sum_{i \\in I} d_i x_i\n$$\n\n"
+            "```python\nprint('$not math$')\n```"
         )
-        assert any(
-            isinstance(b, gr.Button) and getattr(b, "value", "") == "加载历史" for b in blocks
+
+        assert 'class="nl2or-math-inline"' in rendered
+        assert "\\{0,1\\}" in rendered
+        assert 'class="nl2or-math-block"' in rendered
+        assert "$not math$" in rendered
+
+    def test_history_items_expose_metadata(self, tmp_path, monkeypatch):
+        import utils.session as session_mod
+        from web.views import history_items
+
+        monkeypatch.setattr(session_mod, "_SESSIONS_ROOT", tmp_path / "sessions")
+        session = session_mod.Session(session_id="histitems")
+        session.save_conversation_entry("user", "一个带仓库和需求点的选址问题")
+        session.save_conversation_entry("assistant", "已解析")
+        session.save_code("print(1)", "solve.py")
+
+        items = history_items()
+
+        assert items[0]["sid"] == "histitems"
+        assert items[0]["message_count"] == 2
+        assert items[0]["code_count"] == 1
+        assert "选址" in items[0]["preview"]
+
+    def test_model_overview_counts_artifacts(self, tmp_path, monkeypatch):
+        import utils.session as session_mod
+        from core.ir_validate import validate_problem_ir
+        from utils.artifact_store import ArtifactStore
+        from web.views import model_overview
+
+        monkeypatch.setattr(session_mod, "_SESSIONS_ROOT", tmp_path / "sessions")
+        session = session_mod.Session(session_id="overview01")
+        report = validate_problem_ir(
+            {
+                "problem_families": [{"id": "p_median"}],
+                "entities": {"I": {"size": 2}, "J": {"size": 2}},
+                "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+                "constraint_blocks": [
+                    {"block_id": "assign_each_demand_once"},
+                    {"block_id": "link_assignment_to_open"},
+                    {"block_id": "cardinality_open_p_facilities"},
+                ],
+                "objective": {"block_id": "weighted_service_distance_objective"},
+            }
         )
-        assert any(
-            isinstance(b, gr.Button) and getattr(b, "value", "") == "打开会话目录" for b in blocks
-        )
+        ArtifactStore(session).save_model_artifact(report, name="baseline", kind="baseline")
+
+        overview = model_overview("overview01")
+
+        assert overview["count"] == 1
+        assert overview["solved"] == 0
+        assert overview["baseline_name"] == "baseline"
 
 
 class TestHistory:
@@ -921,5 +953,8 @@ class TestMain:
             patch("sys.argv", ["main.py", "--mode", "web", "--agent-mode", "automatic"]),
         ):
             main()
-        mock_web.assert_called_once_with("automatic")
+        assert mock_web.call_args.args == ("automatic",)
+        assert mock_web.call_args.kwargs["host"] == "127.0.0.1"
+        assert mock_web.call_args.kwargs["port"] == 8080
+        assert mock_web.call_args.kwargs["show"] is True
         mock_cli.assert_not_called()

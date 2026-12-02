@@ -126,3 +126,33 @@ LLM 不抄写数学模型与结果报表；答复中的两段权威文本由运�
 | 兼容 | 旧 `model.json` / `solve_result.json` 只读映射为 `legacy` 合成 artifact，不落盘、不迁移 |
 
 验收：`tests/test_artifact_store.py`（扁平存储、补丁、state、legacy、AnswerManifest）、`tests/test_output_format.py`（命名占位符与 manifest）、`tests/test_ir_schema.py`（校验工具返回 artifact）、`tests/test_what_if.py`（补丁 + 求解关联）、`tests/test_main.py`（模型汇总/选择/历史计数）。
+
+## 10. What-if 情景
+
+What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，也不是批量求解器。一个情景由「基准模型 → 参数补丁/结构模型 → solve artifact」组成。
+
+| 规则 | 说明 |
+|------|------|
+| 参数情景 | `create_model_patch(base_model_id, overrides)` → `solve_ir(model_artifact_id=patch_id)`；补丁只存 delta，skeleton（块集合/目标/实体）变化即拒绝 |
+| 结构情景 | 构建 scenario IR → `validate_problem_ir(ir, kind="scenario")` → `solve_ir(model_artifact_id=model_id)`；参数情景不贴 `[MODEL_MATH:name]`，结构情景才贴 |
+| 补丁求解 | `SolveIrTool` 从 `patch.overrides` 回填“应用的覆盖”；solve artifact 记录 `overrides`；报表裁剪为目标项；决策摘要用实体名，无 ids 时用 1-based |
+| 情景差异 | 参数补丁的 solve text 带 `**情景差异（相对基准）**`：目标值 delta/百分比与 `y` / `x1` / `z` / `x2` 变化；只在基准 solve 同指纹且为 `Optimal` 时生成 |
+| 可比性 | 目标块或 sense 不同时不与基准相减；不可行情景不给目标值，差异段只写状态；不编造原因 |
+| 版本 | 只比较同一 baseline 版本；参数情景引用 `[SOLVE_RESULT:name]` 即可，不要求 `[MODEL_MATH:name]`；结构情景两者都用 |
+| 提示词 | 只保留一个 What-if 协议（约 973 字符），交互系统提示词约 15.7k 字符；不恢复 `what_if_manual.json` 或静态 what-if 附录 |
+
+验收：`tests/test_what_if.py`（补丁 overrides、报表裁剪、实体名/1-based、情景差异、不可行、结构 scenario 无 diff）、`tests/test_output_format.py::test_named_solve_resolves_without_named_model`、`tests/test_agent.py::TestLoadSystemPrompt::test_what_if_protocol_is_stated_once_and_follows_the_patch_flow`。
+
+## 11. 问题分类
+
+问题类型先看决策对象，再看约束结构。`models.json` 的 `class` 字段必须与下表一致，UI 示例与检索结果也不得把覆盖、背包并列为同一级分类。
+
+| class | 含义 | 代表模型 |
+|-------|------|----------|
+| `location_problem` | 选址类：选择设施并服务/覆盖需求点 | P-Median、P-Center、UFLP、CFLP、集合覆盖、最大覆盖、预算/容量/强制开设变体、P-Dispersion |
+| `knapsack` | 0-1 背包类：在容量内选择物品 | `knapsack` |
+| `general` | 通用 LP/ILP、运输、指派等 | `lp_general`、`ilp_general`、`transportation`、`assignment` |
+
+- **覆盖是选址的子类**：最大覆盖、集合覆盖、有容量最大覆盖都属于 `location_problem`；不要把它们归为与选址并列的独立大类。
+- **背包是另一类**：决策对象是物品而非设施，约束是容量/重量，不与选址混用。
+- 判断顺序：先问“决策对象是设施还是物品”，再看目标（距离/覆盖/成本/价值）和约束（容量/预算/基数）。

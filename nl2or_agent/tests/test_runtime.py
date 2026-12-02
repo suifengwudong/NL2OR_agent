@@ -27,6 +27,16 @@ class _Agent:
         return self.answer
 
 
+class _RetryAgent(_Agent):
+    def __init__(self, answers: list[str]) -> None:
+        super().__init__()
+        self.answers = answers
+
+    def run(self, message: str, *, reset: bool) -> str:
+        self.calls.append((message, reset))
+        return self.answers.pop(0)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_sessions(tmp_path, monkeypatch):
     import utils.session as session_mod
@@ -69,10 +79,12 @@ def test_turn_records_the_error_and_keeps_the_session():
 
     result = run_turn("问题", session_id=None, mode="interactive", agent=agent)
 
-    assert result.error == "模型不可用"
+    assert result.error == "这次没有生成可用的结果，请重试。"
     assert result.answer == ""
     assert [entry["role"] for entry in _entries(result.session_id)] == ["user", "assistant"]
     assert _entries(result.session_id)[1]["content"].startswith("[ERROR]")
+    internal = (result.workspace / "turn_errors.log").read_text(encoding="utf-8")
+    assert "模型不可用" in internal
 
 
 def test_turn_links_the_answer_manifest_to_the_assistant_entry():
@@ -108,6 +120,113 @@ def test_turn_links_the_answer_manifest_to_the_assistant_entry():
     assert result.error == ""
     entries = _entries("mf01")
     assert entries[1].get("answer_id", "").startswith("answer_")
+
+
+def test_turn_rejects_an_objective_that_does_not_match_the_solve():
+    from core.ir_validate import validate_problem_ir
+    from utils.artifact_store import ArtifactStore
+
+    session = Session(session_id="obj01")
+    store = ArtifactStore(session)
+    report = validate_problem_ir(
+        {
+            "problem_families": [{"id": "p_median"}],
+            "entities": {"I": {"size": 2}, "J": {"size": 2}},
+            "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+            "constraint_blocks": [
+                {"block_id": "assign_each_demand_once"},
+                {"block_id": "link_assignment_to_open"},
+                {"block_id": "cardinality_open_p_facilities"},
+            ],
+            "objective": {"block_id": "weighted_service_distance_objective"},
+        }
+    )
+    store.save_model_artifact(report, name="baseline", kind="baseline")
+    store.save_solve_artifact(
+        report["normalized_ir"],
+        status="Optimal",
+        objective=13,
+        text="状态：最优\n[RESULT] Objective: 13",
+    )
+    agent = _Agent("Objective: 15.0\n[SOLVE_RESULT]")
+
+    result = run_turn("求解", session_id="obj01", mode="interactive", agent=agent)
+
+    assert result.error == "这次没有生成可用的结果，请重试。"
+    assert result.answer == ""
+    internal = (result.workspace / "turn_errors.log").read_text(encoding="utf-8")
+    assert "不一致" in internal
+
+
+def test_turn_retries_once_after_an_objective_mismatch():
+    from core.ir_validate import validate_problem_ir
+    from utils.artifact_store import ArtifactStore
+
+    session = Session(session_id="retry01")
+    store = ArtifactStore(session)
+    report = validate_problem_ir(
+        {
+            "problem_families": [{"id": "p_median"}],
+            "entities": {"I": {"size": 2}, "J": {"size": 2}},
+            "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+            "constraint_blocks": [
+                {"block_id": "assign_each_demand_once"},
+                {"block_id": "link_assignment_to_open"},
+                {"block_id": "cardinality_open_p_facilities"},
+            ],
+            "objective": {"block_id": "weighted_service_distance_objective"},
+        }
+    )
+    store.save_model_artifact(report, name="baseline", kind="baseline")
+    store.save_solve_artifact(
+        report["normalized_ir"],
+        status="Optimal",
+        objective=13,
+        text="状态：最优\n[RESULT] Objective: 13",
+    )
+    agent = _RetryAgent(["Objective: 15.0\n[SOLVE_RESULT]", "Objective: 13\n[SOLVE_RESULT]"])
+
+    result = run_turn("求解", session_id="retry01", mode="interactive", agent=agent)
+
+    assert result.error == ""
+    assert "Objective: 13" in result.answer
+    assert len(agent.calls) == 2
+    assert len(_entries("retry01")) == 2
+
+
+def test_turn_hides_internal_error_after_retry_is_exhausted():
+    from core.ir_validate import validate_problem_ir
+    from utils.artifact_store import ArtifactStore
+
+    session = Session(session_id="retry02")
+    store = ArtifactStore(session)
+    report = validate_problem_ir(
+        {
+            "problem_families": [{"id": "p_median"}],
+            "entities": {"I": {"size": 2}, "J": {"size": 2}},
+            "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+            "constraint_blocks": [
+                {"block_id": "assign_each_demand_once"},
+                {"block_id": "link_assignment_to_open"},
+                {"block_id": "cardinality_open_p_facilities"},
+            ],
+            "objective": {"block_id": "weighted_service_distance_objective"},
+        }
+    )
+    store.save_model_artifact(report, name="baseline", kind="baseline")
+    store.save_solve_artifact(
+        report["normalized_ir"],
+        status="Optimal",
+        objective=13,
+        text="状态：最优\n[RESULT] Objective: 13",
+    )
+    agent = _RetryAgent(["Objective: 15.0\n[SOLVE_RESULT]", "Objective: 15.0\n[SOLVE_RESULT]"])
+
+    result = run_turn("求解", session_id="retry02", mode="interactive", agent=agent)
+
+    assert result.error == "这次没有生成可用的结果，请重试。"
+    assert "model_" not in result.error
+    assert len(agent.calls) == 2
 
 
 def test_turn_can_use_a_session_bound_agent_getter():
@@ -183,6 +302,54 @@ def test_turn_model_ready_sees_flat_model_artifacts():
     result = run_turn("问题", session_id="mr01", mode="interactive", agent=_Agent("ok"))
 
     assert result.model_ready is True
+
+
+def test_turn_streams_visible_steps_before_the_answer():
+    from hamlet.core.memory import ActionStep, FinalAnswerStep, PlanningStep, ToolCall
+    from hamlet.core.monitoring import Timing
+
+    class _StreamingAgent:
+        def __init__(self) -> None:
+            self.prompt_templates: dict[str, str] = {}
+            self._nl2or_mode = "interactive"
+
+        def run(self, message: str, *, reset: bool, stream: bool = False):
+            assert stream is True
+            timing = Timing(start_time=0.0, end_time=0.0)
+            return iter(
+                [
+                    PlanningStep(
+                        model_input_messages=[],
+                        model_output_message=None,  # type: ignore[arg-type]
+                        plan="先校验 IR，再求解",
+                        timing=timing,
+                    ),
+                    ActionStep(
+                        step_number=1,
+                        timing=timing,
+                        tool_calls=[
+                            ToolCall(name="validate_problem_ir", arguments={}, id="call_1")
+                        ],
+                        observations="校验通过",
+                    ),
+                    FinalAnswerStep(output="最终答案 220"),
+                ]
+            )
+
+    events = []
+    result = run_turn(
+        "问题",
+        session_id=None,
+        mode="interactive",
+        agent=_StreamingAgent(),
+        on_event=events.append,
+    )
+
+    assert result.answer == "最终答案 220"
+    assert [event.kind for event in events] == ["plan", "action"]
+    assert events[0].detail == "先校验 IR，再求解"
+    assert events[1].tool_names == ("validate_problem_ir",)
+    assert "校验通过" in events[1].detail
 
 
 def test_hydrate_agent_history_seeds_empty_memory():

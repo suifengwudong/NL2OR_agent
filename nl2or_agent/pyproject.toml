@@ -14,7 +14,8 @@ dependencies = [
     "numpy>=2.2.6",
     "pandas>=2.3.3",
     "pyyaml>=6.0",
-    "gradio>=4.0.0",
+    "nicegui>=3.9.0",
+    "markdown-it-py>=4.0.0",
 ]
 
 [project.scripts]

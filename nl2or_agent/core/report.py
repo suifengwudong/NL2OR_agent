@@ -301,6 +301,229 @@ def _objective_breakdown(ir: dict[str, Any], result: SolveResult) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# Scenario diff
+# ---------------------------------------------------------------------------
+
+_SCENARIO_STATUS_TEXT = {
+    "Optimal": "最优",
+    "Not Solved": "未求解",
+    "Infeasible": "不可行",
+    "Unbounded": "无界",
+    "Undefined": "未定义",
+}
+
+_MAX_DIFF_NAMES = 8
+
+
+def render_scenario_diff(
+    base_ir: dict[str, Any],
+    scen_ir: dict[str, Any],
+    base_vars: dict[str, float],
+    scen_vars: dict[str, float],
+    *,
+    base_objective: float | None,
+    scen_objective: float | None,
+    status: str,
+) -> str:
+    """Render the decision and objective changes of a scenario vs its baseline."""
+    lines = ["**情景差异（相对基准）**", ""]
+    if status != "Optimal":
+        shown = _SCENARIO_STATUS_TEXT.get(status, status or "未求解")
+        lines.append(f"状态：{shown}；无目标值，不计算差异。")
+        return "\n".join(lines)
+
+    lines.append(_objective_diff_line(base_ir, scen_ir, base_objective, scen_objective))
+    lines.extend(_decision_diff_lines(base_ir, scen_ir, base_vars, scen_vars) or ["- 决策：无变化"])
+    return "\n".join(lines)
+
+
+def _objective_diff_line(
+    base_ir: dict[str, Any],
+    scen_ir: dict[str, Any],
+    base_objective: float | None,
+    scen_objective: float | None,
+) -> str:
+    base_objective_meta = base_ir.get("objective") or {}
+    scen_objective_meta = scen_ir.get("objective") or {}
+    base_key = (
+        str(base_objective_meta.get("block_id") or ""),
+        str(base_objective_meta.get("sense") or ""),
+    )
+    scen_key = (
+        str(scen_objective_meta.get("block_id") or ""),
+        str(scen_objective_meta.get("sense") or ""),
+    )
+    if base_key != scen_key:
+        return "- 目标值：目标块不同，目标值不可直接比较"
+    if base_objective is None or scen_objective is None:
+        return "- 目标值：缺少基准或情景目标值，不计算差异"
+
+    delta = float(scen_objective) - float(base_objective)
+    detail = (
+        f"{format_number(float(base_objective))} → "
+        f"{format_number(float(scen_objective))}（{_signed_number(delta)}"
+    )
+    if base_objective:
+        detail += f"，{_signed_percent(delta / float(base_objective) * 100)}"
+    detail += "）"
+    return f"- 目标值：{detail}"
+
+
+def _decision_diff_lines(
+    base_ir: dict[str, Any],
+    scen_ir: dict[str, Any],
+    base_vars: dict[str, float],
+    scen_vars: dict[str, float],
+) -> list[str]:
+    lines: list[str] = []
+    for name, entity_key, label, remove_word in (
+        ("y", "J", "开设", "关闭"),
+        ("x1", "I", "选中", "取消"),
+        ("z", "I", "覆盖需求", "取消"),
+    ):
+        if not _has_family(base_vars, name) and not _has_family(scen_vars, name):
+            continue
+        base_set = _active_indices(_indexed_values(base_vars, name))
+        scen_set = _active_indices(_indexed_values(scen_vars, name))
+        if base_set == scen_set:
+            continue
+        n_i, n_j = model_sizes(scen_ir)
+        size = n_j if entity_key == "J" else n_i
+        labels = {
+            index: _index_label(scen_ir, entity_key, index, size) for index in base_set | scen_set
+        }
+        lines.append(
+            _set_diff_line(
+                label,
+                remove_word,
+                base_set,
+                scen_set,
+                labels,
+            )
+        )
+
+    assignment = _assignment_diff_line(scen_ir, base_vars, scen_vars)
+    if assignment:
+        lines.append(assignment)
+    return lines
+
+
+def _set_diff_line(
+    label: str,
+    remove_word: str,
+    base_set: set[int],
+    scen_set: set[int],
+    labels: dict[int, str],
+) -> str:
+    changes: list[str] = []
+    added = sorted(scen_set - base_set)
+    removed = sorted(base_set - scen_set)
+    if added:
+        changes.append(f"新增 {_names_text([labels[index] for index in added])}")
+    if removed:
+        changes.append(f"{remove_word} {_names_text([labels[index] for index in removed])}")
+    base_text = _names_text([labels[index] for index in sorted(base_set)])
+    scen_text = _names_text([labels[index] for index in sorted(scen_set)])
+    return f"- {label}：{'；'.join(changes)}（基准 {base_text} → 情景 {scen_text}）"
+
+
+def _assignment_diff_line(
+    ir: dict[str, Any],
+    base_vars: dict[str, float],
+    scen_vars: dict[str, float],
+) -> str | None:
+    if not _has_family(base_vars, "x2") and not _has_family(scen_vars, "x2"):
+        return None
+    base_assignments = _assignment_map(base_vars)
+    scen_assignments = _assignment_map(scen_vars)
+    changed = sorted(
+        index
+        for index in set(base_assignments) | set(scen_assignments)
+        if base_assignments.get(index) != scen_assignments.get(index)
+    )
+    if not changed:
+        return None
+    n_i, _ = model_sizes(ir)
+    names = [_index_label(ir, "I", index, n_i) for index in changed]
+    return f"- 分配：{len(changed)} 个需求点改派（{_names_text(names)}）"
+
+
+def _has_family(variables: dict[str, float], name: str) -> bool:
+    prefix = f"{name}["
+    return any(key.startswith(prefix) for key in variables)
+
+
+def _indexed_values(variables: dict[str, float], name: str) -> dict[int, float]:
+    prefix = f"{name}["
+    values: dict[int, float] = {}
+    for key, value in variables.items():
+        if not key.startswith(prefix) or not key.endswith("]"):
+            continue
+        entry = key[len(prefix) : -1]
+        if "," in entry:
+            continue
+        try:
+            values[int(entry)] = float(value)
+        except (TypeError, ValueError):
+            continue
+    return values
+
+
+def _active_indices(values: dict[int, float]) -> set[int]:
+    return {index for index, value in values.items() if value > 0.5}
+
+
+def _assignment_map(variables: dict[str, float]) -> dict[int, int]:
+    prefix = "x2["
+    assignments: dict[int, int] = {}
+    for key, value in variables.items():
+        if not key.startswith(prefix) or not key.endswith("]"):
+            continue
+        entry = key[len(prefix) : -1]
+        if "," not in entry:
+            continue
+        demand, facility = entry.split(",", 1)
+        try:
+            if float(value) > 0.5:
+                assignments[int(demand)] = int(facility)
+        except (TypeError, ValueError):
+            continue
+    return assignments
+
+
+def _index_label(ir: dict[str, Any], key: str, index: int, size: int) -> str:
+    names = _ids(ir, key, size)
+    if 0 <= index < len(names):
+        return names[index]
+    return str(index + 1)
+
+
+def _names_text(names: list[str]) -> str:
+    if not names:
+        return "无"
+    if len(names) > _MAX_DIFF_NAMES:
+        return "、".join(names[:_MAX_DIFF_NAMES]) + " 等"
+    return "、".join(names)
+
+
+def _signed_number(value: float) -> str:
+    if value > 0:
+        return "+" + format_number(value)
+    if value < 0:
+        return "−" + format_number(-value)
+    return "0"
+
+
+def _signed_percent(value: float) -> str:
+    rounded = round(value, 1)
+    if rounded > 0:
+        return f"+{rounded:.1f}%"
+    if rounded < 0:
+        return f"−{abs(rounded):.1f}%"
+    return "0.0%"
+
+
 _TABLE_RENDERERS: dict[str, Callable[[dict[str, Any], SolveResult], str]] = {
     "opened_facilities": _opened_facilities,
     "assignments": _assignments,
@@ -317,5 +540,6 @@ __all__ = [
     "TABLE_TITLES",
     "default_report_spec",
     "render_report",
+    "render_scenario_diff",
     "resolve_report_profile",
 ]

@@ -476,6 +476,17 @@ class TestEntityChecks:
             },
         }
 
+    def test_matrix_parameter_as_dict_is_error(self):
+        """distance 不能写成 {\"I1,A\": 1}；求解器只读二维列表。"""
+        report = validate_problem_ir(
+            self._ir(
+                {"I": {"size": 2}, "J": {"size": 2}},
+                {"p": 1, "distance": {"I1,A": 1, "I1,B": 4, "I2,A": 4, "I2,B": 1}},
+            )
+        )
+        assert not report["valid"]
+        assert any("二维列表" in e for e in report["errors"])
+
     def test_dimension_mismatch_is_error(self):
         report = validate_problem_ir(
             self._ir(
