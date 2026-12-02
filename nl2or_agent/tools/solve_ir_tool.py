@@ -43,11 +43,29 @@ def _scenario_diff(
     scen_objective: float | None,
     status: str,
 ) -> str:
-    """Diff a patch solve against the latest optimal solve of its base model."""
-    if artifact is None or not artifact.is_patch or artifact.base_model_ref is None:
+    """Diff a scenario solve against the latest optimal solve of its base model.
+
+    Parameter patches use their resolved base artifact; structural scenarios use
+    the session baseline (skipped when it is missing, the same artifact, or the
+    same fingerprint).  The renderer itself refuses to subtract objectives whose
+    block or sense differ.
+    """
+    if artifact is None:
         return ""
     try:
-        base_artifact = store.load_model_artifact(artifact.base_model_ref.artifact_id)
+        if artifact.is_patch:
+            if artifact.base_model_ref is None:
+                return ""
+            base_artifact = store.load_model_artifact(artifact.base_model_ref.artifact_id)
+        else:
+            base_artifact = store.get_baseline_model()
+            if base_artifact is None:
+                return ""
+        if (
+            base_artifact.artifact_id == artifact.artifact_id
+            or base_artifact.fingerprint == artifact.fingerprint
+        ):
+            return ""
         base_solve = store.latest_solve_for_model(base_artifact.artifact_id)
         if base_solve is None or base_solve.ir_fingerprint != base_artifact.fingerprint:
             return ""
@@ -138,8 +156,8 @@ class SolveIrTool(Tool):
                     if fingerprint(parsed.data) != artifact.fingerprint:
                         raise ValueError("ir_json 与 model_artifact_id 的指纹不一致")
                 if artifact.is_patch:
-                    # 补丁情景的覆盖来自 artifact，而不是调用参数。
-                    overrides = dict(artifact.overrides)
+                    # 补丁情景的覆盖来自 artifact 链，而不是调用参数。
+                    overrides = self._accumulated_overrides(store, artifact)
                 solved = ProblemIR(normalized)
                 base = solved
             else:
@@ -227,6 +245,25 @@ class SolveIrTool(Tool):
             parts.append(f"脚本：{self._save_script(solved.data)}")
             self._save_solve_result(solved.data, solution_text, report_text)
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _accumulated_overrides(store: ArtifactStore, artifact: ModelArtifact) -> dict[str, Any]:
+        """Collect patch overrides from the root down; the nearest patch wins."""
+        chain: list[ModelArtifact] = []
+        seen: set[str] = set()
+        current: ModelArtifact | None = artifact
+        while current is not None and current.is_patch:
+            if current.artifact_id in seen:
+                raise ArtifactError(f"补丁链出现环：{current.artifact_id}")
+            seen.add(current.artifact_id)
+            chain.append(current)
+            if current.base_model_ref is None:
+                raise ArtifactError(f"补丁 {current.artifact_id} 缺少 base_model_ref")
+            current = store.load_model_artifact(current.base_model_ref.artifact_id)
+        merged: dict[str, Any] = {}
+        for patch in reversed(chain):
+            merged.update(patch.overrides)
+        return merged
 
     def _root(self) -> Path:
         return self._workspace if self._workspace is not None else get_session().workspace

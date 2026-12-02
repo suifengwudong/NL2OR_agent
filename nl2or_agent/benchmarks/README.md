@@ -27,6 +27,8 @@
   "nonbinding_blocks": ["..."],    // 去掉不改变最优值的块
   "scenarios": [                   // what_if 层：参数情景与各自应有的结果
     {"id": "p=2", "overrides": {"p": 2}, "expected_objective": 2400},
+    {"id": "p=4", "overrides": {"p": 4}, "expected_objective": 2050,
+     "expected_opened": [0, 1, 2, 4], "expected_closed": [3]},
     {"id": "p=6", "overrides": {"p": 6}, "expected_status": "Infeasible"}
   ]
 }
@@ -40,7 +42,7 @@
 | `warning` | `expected.valid` 为 true 且有 `warning_contains` | 判定通过且命中指定提示（例如库外目标不替换、缺目标只提示） |
 | `negative` | `expected.valid` 为 false | 命中指定错误 |
 
-`warning` 与 `negative` 用例不进求解层。`tiers` 声明该用例参与哪些层；声明 `what_if` 就必须给出 `solver_objective` 与 `scenarios`，反之亦然；每个情景需要且只需要 `expected_objective` 与 `expected_status` 之一，`expected_status` 必须是求解器状态词，情景 `id` 在同一用例内唯一。`tight_blocks` 与 `nonbinding_blocks` 由 `--mode tightness --write` 计算并写回，该命令同时刷新由 IR 派生的参考脚本。
+`warning` 与 `negative` 用例不进求解层。`tiers` 声明该用例参与哪些层；声明 `what_if` 就必须给出 `solver_objective` 与 `scenarios`，反之亦然；每个情景需要且只需要 `expected_objective` 与 `expected_status` 之一，`expected_status` 必须是求解器状态词，情景 `id` 在同一用例内唯一。情景还可以带可选的 `expected_opened` / `expected_closed`：两者都是 **0-based 设施下标**（按 `entities.J` 的顺序），用来断言决策而不只是目标值；不可行情景（`expected_status`）不能同时带非空决策断言。`tight_blocks` 与 `nonbinding_blocks` 由 `--mode tightness --write` 计算并写回，该命令同时刷新由 IR 派生的参考脚本。
 
 ## 可执行语义（单一实现）
 
@@ -158,9 +160,9 @@ uv run python benchmarks/run_benchmark.py --mode what_if
 uv run python benchmarks/run_benchmark.py --mode what_if --cases p_median_community
 ```
 
-每个声明了 `scenarios` 的用例：先解基准（并与 `solver_objective` 核对），再逐个应用 `overrides` 求解，断言目标值等于 `expected_objective`，或状态等于 `expected_status`（用来锁住"不可行不被跳过"）。`overrides` 走的是与 `solve_ir` 工具同一套校验（`block_model.prepare_overrides`）：键必须由该用例启用的块读取，值的长度与维度必须与实体规模一致，写错键名或写错长度都不会静默放过；单条情景或单个用例求解失败只记为不通过，不会中断整层。
+每个声明了 `scenarios` 的用例：先解基准（并与 `solver_objective` 核对），再逐个应用 `overrides` 求解，断言目标值等于 `expected_objective`，或状态等于 `expected_status`（用来锁住"不可行不被跳过"）。情景可再带决策断言：`expected_opened` 要求实际开设集合（`SolveResult.variables` 中 `y[j] > 0.5`，未出现的键视为 0）与期望**完全相等**，`expected_closed` 要求列出的下标都不在开设集合中；两者都是 **0-based 设施下标**，对应 `entities.J` 的顺序，报告行会带回 `opened`、`expected_opened`、`opened_ok`、`expected_closed`、`closed_ok` 便于定位。不可行情景不能同时带非空决策断言，下标不得重复，`expected_opened` 与 `expected_closed` 不得重叠。`overrides` 走的是与 `solve_ir` 工具同一套校验（`block_model.prepare_overrides`）：键必须由该用例启用的块读取，值的长度与维度必须与实体规模一致，写错键名或写错长度都不会静默放过；单条情景或单个用例求解失败只记为不通过，不会中断整层。断言失败时结果行带 `agent_feedback`，内容包含实际/期望差异与“修正后重新求解”的提示；T5 本身仍是离线层，不调用 LLM，在线评测或 Agent 运行时可以把该字段回传给 Agent。
 
-目前 20 个用例共 46 个情景，覆盖：设施数量扫描（p=1/2/4/5）、越界不可行（p=6，|J|=5）、最大化方向的饱和（容量 60 起不再变化）、成本矩阵覆盖关系（改小成本但覆盖不到某需求点则不变）、强制开设（置空回到无约束最优、强制最优解本身不变、强制非最优解变差）、服务距离上限的放宽与收紧、禁配解除、容量放宽与容量不足、有容量覆盖的容量放宽与总容量不足、开设预算扫描（0/10/20/30）、p-dispersion 的设施数量扫描、OR-Library 实例上的固定成本置零与容量减半（`cappmed_1/2/3`、`cflp_cap61`、`uflp_cap71/101`，其中 p=4 与容量减半锁住不可行）、销售案例的需求 +10%（原三仓容量不足逼着换仓）、城东容量 400、城东月租 20000。
+目前 20 个用例共 46 个情景，覆盖：设施数量扫描（p=1/2/4/5）、越界不可行（p=6，|J|=5）、最大化方向的饱和（容量 60 起不再变化）、成本矩阵覆盖关系（改小成本但覆盖不到某需求点则不变）、强制开设（置空回到无约束最优、强制最优解本身不变、强制非最优解变差）、服务距离上限的放宽与收紧、禁配解除、容量放宽与容量不足、有容量覆盖的容量放宽与总容量不足、开设预算扫描（0/10/20/30）、p-dispersion 的设施数量扫描、开设决策断言（解除禁配后改开 B/C/E、容量放宽后换开设施 2/4（1-based）、城东仓容量 400 时增开城南仓、预算 0 时不开设）、OR-Library 实例上的固定成本置零与容量减半（`cappmed_1/2/3`、`cflp_cap61`、`uflp_cap71/101`，其中 p=4 与容量减半锁住不可行）、销售案例的需求 +10%（原三仓容量不足逼着换仓）、城东容量 400、城东月租 20000。
 
 ## 报告
 

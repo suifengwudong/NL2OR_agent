@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -56,6 +57,33 @@ def _solve_patch_scenario(
         model_artifact_id=patch["artifact_id"], name=name
     )
     return output, store
+
+
+def _nested_patch_chain(
+    tmp_path: Path,
+    case_id: str,
+    parent_overrides: dict,
+    child_overrides: dict,
+    *,
+    parent_name: str,
+    child_name: str,
+) -> tuple[ArtifactStore, dict, dict]:
+    """Baseline model + baseline solve, then a parent patch and a patch on it."""
+    report = validate_problem_ir(_model_ir(case_id))
+    store = ArtifactStore(tmp_path)
+    base = store.save_model_artifact(report, name="baseline", kind="baseline")
+    SolveIrTool(workspace_dir=tmp_path).forward(model_artifact_id=base.artifact_id, name="baseline")
+    parent = json.loads(
+        CreateModelPatchTool(workspace_dir=tmp_path).forward(
+            base.artifact_id, parent_overrides, name=parent_name
+        )
+    )["patch"]
+    child = json.loads(
+        CreateModelPatchTool(workspace_dir=tmp_path).forward(
+            parent["artifact_id"], child_overrides, name=child_name
+        )
+    )["patch"]
+    return store, parent, child
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +361,94 @@ class TestSolveIrTool:
         assert linked
         assert linked[-1].overrides == {"p": 2}
 
+    def test_patch_on_patch_is_stored_flat_against_the_baseline(self, tmp_path):
+        """p4 基于 baseline、p5 基于 p4：p5 落盘时直接指向 baseline，不再依赖 p4。"""
+        store, parent, child = _nested_patch_chain(
+            tmp_path,
+            "p_median_community",
+            {"p": 4},
+            {"p": 5},
+            parent_name="p4",
+            child_name="p5",
+        )
+
+        baseline = store.get_baseline_model()
+        stored = store.load_model_artifact(child["artifact_id"])
+
+        assert baseline is not None
+        assert stored.base_model_ref is not None
+        assert stored.base_model_ref.artifact_id == baseline.artifact_id
+        assert stored.base_model_ref.artifact_id != parent["artifact_id"]
+        assert stored.overrides == {"p": 5}
+
+    def test_flat_child_patch_applies_merged_overrides(self, tmp_path):
+        """p5 求解时从扁平 overrides 回填“应用的覆盖”，不再走补丁链。"""
+        store, _, child = _nested_patch_chain(
+            tmp_path,
+            "p_median_community",
+            {"p": 4},
+            {"p": 5},
+            parent_name="p4",
+            child_name="p5",
+        )
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=child["artifact_id"], name="p5"
+        )
+
+        assert "应用的覆盖：p=5" in output
+        assert "[RESULT] Objective: 1960" in output
+        solve = store.list_solves()[-1]
+        assert solve.overrides == {"p": 5}
+
+    def test_flat_child_patch_merges_parent_and_child_keys(self, tmp_path):
+        """父补丁的 service_distance_limit 保留，子补丁的同名键 p 覆盖父值。"""
+        store, _, child = _nested_patch_chain(
+            tmp_path,
+            "p_median_service_limit",
+            {"p": 2, "service_distance_limit": 6},
+            {"p": 3},
+            parent_name="p2_limit6",
+            child_name="p3_limit6",
+        )
+
+        baseline = store.get_baseline_model()
+        stored = store.load_model_artifact(child["artifact_id"])
+        assert baseline is not None
+        assert stored.base_model_ref is not None
+        assert stored.base_model_ref.artifact_id == baseline.artifact_id
+        assert stored.overrides == {"p": 3, "service_distance_limit": 6}
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=child["artifact_id"], name="p3_limit6"
+        )
+
+        assert "应用的覆盖：p=3、service_distance_limit=6" in output
+        solve = store.list_solves()[-1]
+        assert solve.overrides == {"p": 3, "service_distance_limit": 6}
+
+    def test_flat_child_patch_diff_compares_against_the_baseline(self, tmp_path):
+        """扁平化后 p5 直接与 baseline 比较，而不是相对 p4 的 2050。"""
+        _, parent, child = _nested_patch_chain(
+            tmp_path,
+            "p_median_community",
+            {"p": 4},
+            {"p": 5},
+            parent_name="p4",
+            child_name="p5",
+        )
+        SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=parent["artifact_id"], name="p4"
+        )
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=child["artifact_id"], name="p5"
+        )
+
+        assert "2210 → 1960" in output
+        assert "−250" in output
+        assert "2050 → 1960" not in output
+
     def test_patch_scenario_reports_overrides_and_skips_the_assignment_table(self, tmp_path):
         """cappmed_1 的 p=6 补丁：覆盖回填、报表按情景裁剪、决策摘要用 1-based。"""
         report = validate_problem_ir(_model_ir("cappmed_1"))
@@ -385,7 +501,8 @@ class TestSolveIrTool:
         assert "状态：不可行；无目标值，不计算差异。" in output
         assert "目标值：" not in output
 
-    def test_structural_scenario_has_no_diff(self, tmp_path):
+    def test_structural_scenario_gets_a_diff_against_the_baseline(self, tmp_path):
+        """结构情景（新增 forcing 块）同样生成相对 baseline 的差异。"""
         base_report = validate_problem_ir(_model_ir("p_median_community"))
         force_report = validate_problem_ir(_model_ir("p_median_force_open"))
         store = ArtifactStore(tmp_path)
@@ -399,7 +516,40 @@ class TestSolveIrTool:
             model_artifact_id=scenario.artifact_id, name="force_open"
         )
 
-        assert "情景差异" not in output
+        assert "**情景差异（相对基准）**" in output
+        assert "2210 → 2240" in output
+        assert "新增 A、D" in output
+        assert "关闭 C、E" in output
+        solve = next(
+            item
+            for item in store.list_solves()
+            if item.model_ref is not None and item.model_ref.artifact_id == scenario.artifact_id
+        )
+        assert "2210 → 2240" in solve.result["text"]
+
+    def test_structural_scenario_with_a_different_objective_does_not_subtract(self, tmp_path):
+        """结构情景换了目标块：仍出差异段，但目标值写明不可直接比较。"""
+        base_report = validate_problem_ir(_model_ir("p_median_community"))
+        scen_ir = copy.deepcopy(base_report["normalized_ir"])
+        scen_ir["objective"]["block_id"] = "total_service_distance_objective"
+        scen_ir["parameters"].pop("demand", None)
+        scen_report = validate_problem_ir(scen_ir)
+        assert scen_report["valid"], scen_report["errors"]
+        store = ArtifactStore(tmp_path)
+        base = store.save_model_artifact(base_report, name="baseline", kind="baseline")
+        SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=base.artifact_id, name="baseline"
+        )
+        scenario = store.save_model_artifact(scen_report, name="total_distance", kind="scenario")
+
+        output = SolveIrTool(workspace_dir=tmp_path).forward(
+            model_artifact_id=scenario.artifact_id, name="total_distance"
+        )
+
+        assert "**情景差异（相对基准）**" in output
+        assert "目标块不同，目标值不可直接比较" in output
+        assert "2210 →" not in output
+        assert "新增 D" in output
 
     def test_invalid_patch_output_keeps_valid_and_errors(self, tmp_path):
         report = validate_problem_ir(_model_ir("p_median_community"))

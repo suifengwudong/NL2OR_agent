@@ -119,7 +119,7 @@ LLM 不抄写数学模型与结果报表；答复中的两段权威文本由运�
 |------|------|
 | 存储 | `utils/artifact_store.py`：扁平 `artifacts/` 下 `model_<id>.json`（完整模型）、`patch_<id>.json`（参数补丁：base + overrides）、`solve_<id>.json`、`state.json`；没有 index、指针目录、answers/imports。完整模型只存 `report`（不再存重复的 `validation`），`normalized_ir` 落盘前去 prose/空参数（指纹不变）；新会话不再写旧 `model.json` |
 | 版本 | 同名同指纹幂等；同名同 kind 不同内容必须 `revise=True`（`overwrite=True` 为别名）；同一逻辑名不允许在完整模型/补丁间切换 kind；`baseline=True` 才移动基准指针 |
-| 补丁 | `create_model_patch(base_model_id, name, overrides)` 只存 delta，渲染时 base + overrides 合成；skeleton（块集合/目标/实体）变化即拒绝，改走 `validate_problem_ir` |
+| 补丁 | `create_model_patch(base_model_id, name, overrides)` 只存 delta；以补丁为基座时先沿 `base_model_ref` 链回到根完整模型，按父→子合并 overrides（子覆盖父）后保存为指向根的扁平补丁，新补丁不依赖其他补丁；旧嵌套补丁仍可递归读取；skeleton（块集合/目标/实体）变化即拒绝，改走 `validate_problem_ir` |
 | 关联 | `SolveArtifact.model_ref` 记录 `artifact_id` + name + fingerprint；自动关联只接受唯一指纹匹配，显式 `model_artifact_id` 指纹不符即拒绝；`solve_ir` 只求解，不创建模型/补丁 |
 | 基准 | `state.json` 只存 `baseline_model` / `baseline_solve`；补丁不能当 baseline |
 | 引用 | `[MODEL_MATH]` / `[SOLVE_RESULT]` 默认 baseline；`[MODEL_MATH:name]` / `[SOLVE_RESULT:name]` 解析逻辑名或 artifact_id；一次回答解析出的 id 由 `AnswerManifest` 内联写入 `conversation.jsonl` 的 assistant entry |
@@ -133,15 +133,17 @@ What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，�
 
 | 规则 | 说明 |
 |------|------|
-| 参数情景 | `create_model_patch(base_model_id, overrides)` → `solve_ir(model_artifact_id=patch_id)`；补丁只存 delta，skeleton（块集合/目标/实体）变化即拒绝 |
+| 参数情景 | `create_model_patch(base_model_id, overrides)` → `solve_ir(model_artifact_id=patch_id)`；补丁只存 delta，skeleton（块集合/目标/实体）变化即拒绝；在补丁之上再建补丁会扁平化到根完整模型，新补丁不依赖其他补丁 |
 | 结构情景 | 构建 scenario IR → `validate_problem_ir(ir, kind="scenario")` → `solve_ir(model_artifact_id=model_id)`；参数情景不贴 `[MODEL_MATH:name]`，结构情景才贴 |
-| 补丁求解 | `SolveIrTool` 从 `patch.overrides` 回填“应用的覆盖”；solve artifact 记录 `overrides`；报表裁剪为目标项；决策摘要用实体名，无 ids 时用 1-based |
-| 情景差异 | 参数补丁的 solve text 带 `**情景差异（相对基准）**`：目标值 delta/百分比与 `y` / `x1` / `z` / `x2` 变化；只在基准 solve 同指纹且为 `Optimal` 时生成 |
+| 补丁求解 | `SolveIrTool` 从 `patch.overrides` 回填“应用的覆盖”；旧嵌套补丁按父→子累计；solve artifact 记录 `overrides`；报表裁剪为目标项；决策摘要用实体名，无 ids 时用 1-based |
+| 情景差异 | 参数补丁与结构情景的 solve text 都带 `**情景差异（相对基准）**`：目标值 delta/百分比与 `y` / `x1` / `z` / `x2` 变化；只在基准 solve 同指纹且为 `Optimal` 时生成；结构情景以 baseline 为基准，基准缺失、同指纹或同一 artifact 时跳过 |
 | 可比性 | 目标块或 sense 不同时不与基准相减；不可行情景不给目标值，差异段只写状态；不编造原因 |
 | 版本 | 只比较同一 baseline 版本；参数情景引用 `[SOLVE_RESULT:name]` 即可，不要求 `[MODEL_MATH:name]`；结构情景两者都用 |
 | 提示词 | 只保留一个 What-if 协议（约 973 字符），交互系统提示词约 15.7k 字符；不恢复 `what_if_manual.json` 或静态 what-if 附录 |
 
-验收：`tests/test_what_if.py`（补丁 overrides、报表裁剪、实体名/1-based、情景差异、不可行、结构 scenario 无 diff）、`tests/test_output_format.py::test_named_solve_resolves_without_named_model`、`tests/test_agent.py::TestLoadSystemPrompt::test_what_if_protocol_is_stated_once_and_follows_the_patch_flow`。
+补丁创建时扁平化：以补丁为基座时先沿 `base_model_ref` 链回到根完整模型，合并 overrides 后只保存一个指向根的扁平补丁；旧嵌套补丁仍能读取，但新建时不再产生补丁链。结构情景与参数情景共用同一差异渲染，基准缺失或指纹相同时不生成。未校验/异常状态只是模型 artifact 的 `validation_status`，不是主动导入功能的标志——当前没有模型导入入口。
+
+验收：`tests/test_what_if.py`（补丁扁平化与合并 overrides、报表裁剪、实体名/1-based、情景差异、不可行、结构 scenario diff）、`tests/test_output_format.py::test_named_solve_resolves_without_named_model`、`tests/test_agent.py::TestLoadSystemPrompt::test_what_if_protocol_is_stated_once_and_follows_the_patch_flow`。
 
 ## 11. 问题分类
 

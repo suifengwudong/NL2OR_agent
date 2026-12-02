@@ -715,6 +715,16 @@ class TestModelStateFromSession:
         assert "cap400" in view
         assert "problem_families" in raw
 
+    def test_summary_uses_chinese_kind_labels(self, tmp_path, monkeypatch):
+        from web.views import model_summary_markdown
+
+        self._artifact_session(tmp_path, monkeypatch)
+
+        summary = model_summary_markdown("web02")
+
+        assert "| baseline | 当前基准 |" in summary
+        assert "| cap400 | 情景模型 |" in summary
+
     def test_selects_a_named_scenario(self, tmp_path, monkeypatch):
         from web.views import get_model_state
 

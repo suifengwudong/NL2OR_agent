@@ -2890,7 +2890,15 @@
       "overrides": {
         "p": 6
       },
-      "expected_objective": 591.0
+      "expected_objective": 591.0,
+      "expected_opened": [
+        2,
+        11,
+        18,
+        20,
+        37,
+        47
+      ]
     },
     {
       "id": "p=4（容量不足）",

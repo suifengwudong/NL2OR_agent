@@ -9,7 +9,7 @@ Every tier consumes the same case schema (``cases.json`` + ``orlib_cases/*.json`
   solver     (no LLM):           reference script + block-removal variants -> RunSolverTool
   online     (needs LLM):        real agent on `problem` -> objective extracted and compared
   tightness  (no LLM):           recompute which blocks change the optimum, `--write` to store
-  what_if    (no LLM):           baseline + declared parameter scenarios -> objective per scenario
+  what_if    (no LLM):           baseline + declared scenarios -> objective/status + opened set
 
 Usage:
   uv run python benchmarks/run_benchmark.py                       # ir, all cases
@@ -138,6 +138,39 @@ def _normalize_case(raw: dict[str, Any], origin: str) -> dict[str, Any]:
                     f"{origin}: case {case['id']} 情景 {scenario['id']} 的 expected_objective"
                     " 必须是数值"
                 )
+        for key in ("expected_opened", "expected_closed"):
+            if key not in scenario:
+                continue
+            indices = scenario[key]
+            if not isinstance(indices, list):
+                raise ValueError(
+                    f"{origin}: case {case['id']} 情景 {scenario['id']} 的 {key} 必须是列表"
+                )
+            if any(
+                not isinstance(index, int) or isinstance(index, bool) or index < 0
+                for index in indices
+            ):
+                raise ValueError(
+                    f"{origin}: case {case['id']} 情景 {scenario['id']} 的 {key}"
+                    " 必须是 0-based 非负整数下标"
+                )
+            if len(set(indices)) != len(indices):
+                raise ValueError(
+                    f"{origin}: case {case['id']} 情景 {scenario['id']} 的 {key} 含重复下标"
+                )
+        if has_status and (scenario.get("expected_opened") or scenario.get("expected_closed")):
+            raise ValueError(
+                f"{origin}: case {case['id']} 情景 {scenario['id']} 是不可行情景，"
+                "不能同时带 expected_opened / expected_closed 决策断言"
+            )
+        overlap = set(scenario.get("expected_opened") or []) & set(
+            scenario.get("expected_closed") or []
+        )
+        if overlap:
+            raise ValueError(
+                f"{origin}: case {case['id']} 情景 {scenario['id']} 的下标 {sorted(overlap)}"
+                " 不能同时出现在 expected_opened 与 expected_closed"
+            )
     case["origin"] = origin
     return case
 
@@ -583,6 +616,21 @@ def run_tightness(cases: list[dict[str, Any]], *, write: bool = False) -> dict[s
     }
 
 
+def _opened_facilities(variables: dict[str, float]) -> list[int]:
+    """0-based indices of facilities with ``y[j] > 0.5`` (unset keys count as closed)."""
+    opened: list[int] = []
+    for key, value in variables.items():
+        if not key.startswith("y[") or not key.endswith("]") or "," in key:
+            continue
+        try:
+            index = int(key[2:-1])
+        except ValueError:
+            continue
+        if value > 0.5:
+            opened.append(index)
+    return sorted(opened)
+
+
 def _score_scenario(ir: Any, scenario: dict[str, Any]) -> dict[str, Any]:
     """Apply one scenario to *ir* and compare the result with its declared expectation."""
     from core.block_model import prepare_overrides, solve_ir
@@ -594,6 +642,12 @@ def _score_scenario(ir: Any, scenario: dict[str, Any]) -> dict[str, Any]:
         "objective": None,
         "overrides": scenario["overrides"],
         "expected": scenario.get("expected_objective", scenario.get("expected_status")),
+        "opened": None,
+        "expected_opened": None,
+        "opened_ok": None,
+        "expected_closed": None,
+        "closed_ok": None,
+        "agent_feedback": None,
         "detail": "",
     }
     try:
@@ -601,19 +655,52 @@ def _score_scenario(ir: Any, scenario: dict[str, Any]) -> dict[str, Any]:
         result = solve_ir(ir.with_overrides(overrides).data)
     except Exception as exc:  # noqa: BLE001
         row["detail"] = str(exc)
+        row["agent_feedback"] = f"情景 {row['id']} 无法求解：{exc}。请回退检查模型或参数后重试。"
         return row
 
     row["status"] = result.status
     row["objective"] = result.objective
+    details: list[str] = []
     if "expected_status" in scenario:
         expected = scenario["expected_status"]
         ok = result.status == expected
-        row["detail"] = "" if ok else f"状态 {result.status}，期望 {expected}"
+        if not ok:
+            details.append(f"状态 {result.status}，期望 {expected}")
     else:
         expected = float(scenario["expected_objective"])
         ok = result.objective is not None and objective_close(result.objective, expected)
-        row["detail"] = "" if ok else f"目标值 {result.objective}，期望 {expected}"
-    row["passed"] = ok
+        if not ok:
+            details.append(f"目标值 {result.objective}，期望 {expected}")
+
+    decision_ok = True
+    if "expected_opened" in scenario or "expected_closed" in scenario:
+        opened = _opened_facilities(result.variables)
+        row["opened"] = opened
+        if "expected_opened" in scenario:
+            expected_opened = sorted(scenario["expected_opened"])
+            row["expected_opened"] = expected_opened
+            opened_ok = opened == expected_opened
+            row["opened_ok"] = opened_ok
+            decision_ok = decision_ok and opened_ok
+            if not opened_ok:
+                details.append(f"开设集合 {opened}，期望 {expected_opened}")
+        if "expected_closed" in scenario:
+            expected_closed = sorted(scenario["expected_closed"])
+            row["expected_closed"] = expected_closed
+            wrongly_opened = sorted(set(expected_closed) & set(opened))
+            closed_ok = not wrongly_opened
+            row["closed_ok"] = closed_ok
+            decision_ok = decision_ok and closed_ok
+            if not closed_ok:
+                details.append(f"期望关闭的设施被开设：{wrongly_opened}")
+
+    row["passed"] = ok and decision_ok
+    row["detail"] = "; ".join(details)
+    if not row["passed"]:
+        row["agent_feedback"] = (
+            f"情景 {row['id']} 未通过：{row['detail']}。"
+            "请确认这是等价最优解，还是模型/参数有误；若为后者，修正后重新求解。"
+        )
     return row
 
 
@@ -734,10 +821,18 @@ def _format_report(report: dict[str, Any], json_out: bool) -> None:
                 # 非最优场景 PuLP 会残留上一次的目标值，它不是该场景的解
                 objective = row.get("objective") if row.get("status") == "Optimal" else None
                 mark = "" if row["passed"] else "  ← 不符"
+                decision = ""
+                if row.get("opened") is not None:
+                    decision = f" | 开设 {row['opened']}"
+                    if row.get("expected_opened") is not None:
+                        decision += f"，期望 {row['expected_opened']}"
+                    if row.get("expected_closed") is not None:
+                        decision += f"，应关闭 {row['expected_closed']}"
                 print(
                     f"        - {row['id']}: {row.get('status') or '—'}"
                     f" {objective if objective is not None else '—'}"
                     f" | overrides {row.get('overrides')}"
+                    f"{decision}"
                     f" | 期望 {row.get('expected')}{mark}"
                 )
                 if not row["passed"]:

@@ -7,7 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
-from agents.nl2or_agent import apply_agent_mode, build_nl2or_agent
+from agents.nl2or_agent import (
+    _guard_project_imports,
+    apply_agent_mode,
+    build_nl2or_agent,
+)
 from core.ir_catalog import load_block_catalog
 from core.prompt_loader import AGENT_MODES, load_system_prompt
 from hamlet.core import CodeAgent
@@ -171,6 +175,90 @@ class TestLoadSystemPrompt:
 
 
 # ---------------------------------------------------------------------------
+# _guard_project_imports tests
+# ---------------------------------------------------------------------------
+
+
+class TestProjectImportGuard:
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "from tools import solve_ir",
+            "import tools",
+            "import core.block_model",
+            "from core.prompt_loader import load_system_prompt",
+            "import utils.helpers",
+            "import agents.nl2or_agent",
+            "import benchmarks.bench_suite",
+            "from benchmarks import runner",
+            "import web.server",
+            "from web import app",
+            "import main",
+            "import json\nimport tools",
+            "from tools import *",
+        ],
+    )
+    def test_project_package_imports_are_rejected(self, code: str):
+        with pytest.raises(ValueError, match="solve_ir"):
+            _guard_project_imports(code)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import json\nimport pulp",
+            "import gurobipy\nimport numpy\nimport pandas\nimport scipy.optimize",
+            "from math import sqrt\nfrom collections import Counter",
+            "import importlib\nimportlib.import_module('json')",
+            "from importlib import import_module\nimport_module('math')",
+            "value = 1 + 1",
+        ],
+    )
+    def test_other_imports_pass(self, code: str):
+        _guard_project_imports(code)
+
+    def test_importlib_import_module_is_rejected(self):
+        code = "import importlib\nimportlib.import_module('tools')"
+        with pytest.raises(ValueError, match="solve_ir"):
+            _guard_project_imports(code)
+
+    def test_aliased_importlib_is_rejected(self):
+        code = "import importlib as il\nil.import_module(name='agents.nl2or_agent')"
+        with pytest.raises(ValueError, match="solve_ir"):
+            _guard_project_imports(code)
+
+    def test_from_importlib_import_module_is_rejected(self):
+        code = "from importlib import import_module\nimport_module('core')"
+        with pytest.raises(ValueError, match="solve_ir"):
+            _guard_project_imports(code)
+
+    def test_builtin_import_is_rejected(self):
+        with pytest.raises(ValueError, match="solve_ir"):
+            _guard_project_imports("__import__('utils')")
+
+    def test_error_does_not_echo_internal_package_names(self):
+        with pytest.raises(ValueError) as excinfo:
+            _guard_project_imports("import core.block_model")
+        message = str(excinfo.value)
+        for name in ("tools", "core", "utils", "agents", "benchmarks", "web", "main"):
+            assert name not in message
+        assert "pulp" not in message
+
+    def test_benchmarks_web_main_error_is_neutral(self):
+        for code in ("import benchmarks.bench_suite", "import web.server", "import main"):
+            with pytest.raises(ValueError, match="solve_ir") as excinfo:
+                _guard_project_imports(code)
+            message = str(excinfo.value)
+            for name in ("tools", "core", "utils", "agents", "benchmarks", "web", "main"):
+                assert name not in message
+
+    def test_dynamic_module_name_is_not_guessed(self):
+        _guard_project_imports("import importlib\nname = 'tools'\nimportlib.import_module(name)")
+
+    def test_syntax_error_is_left_to_the_interpreter(self):
+        _guard_project_imports("from tools import")
+
+
+# ---------------------------------------------------------------------------
 # build_nl2or_agent tests
 # ---------------------------------------------------------------------------
 
@@ -202,6 +290,25 @@ class TestBuildNl2orAgent:
             "solve_ir",
             "validate_problem_ir",
         ]
+
+    def test_executor_rejects_project_imports(self):
+        agent = build_nl2or_agent(verbosity_level=0)
+        with pytest.raises(ValueError, match="solve_ir") as excinfo:
+            agent.python_executor("from tools import solve_ir")
+        message = str(excinfo.value)
+        for name in ("tools", "core", "utils", "agents", "benchmarks", "web", "main"):
+            assert name not in message
+
+    def test_executor_rejects_benchmarks_web_main(self):
+        agent = build_nl2or_agent(verbosity_level=0)
+        for code in ("import benchmarks.bench_suite", "import web.server", "import main"):
+            with pytest.raises(ValueError, match="solve_ir"):
+                agent.python_executor(code)
+
+    def test_executor_still_allows_standard_imports(self):
+        agent = build_nl2or_agent(verbosity_level=0)
+        output = agent.python_executor("import json\nvalue = json.dumps([1, 2])")
+        assert output.is_final_answer is False
 
     def test_model_id_from_env(self, monkeypatch):
         monkeypatch.setenv("HAMLET_MODEL_ID", "openai/gpt-4o-mini")

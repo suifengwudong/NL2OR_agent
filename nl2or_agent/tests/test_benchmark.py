@@ -376,6 +376,12 @@ def test_what_if_rows_carry_their_expectation(what_if_report):
                 "objective",
                 "overrides",
                 "expected",
+                "opened",
+                "expected_opened",
+                "opened_ok",
+                "expected_closed",
+                "closed_ok",
+                "agent_feedback",
                 "detail",
             }
             if isinstance(row["expected"], str):
@@ -389,6 +395,102 @@ def test_what_if_reports_infeasible_status(what_if_report):
     row = next(r for r in result["scenarios"] if "p=6" in r["id"])
 
     assert row["status"] == "Infeasible"
+
+
+def test_what_if_decision_assertions_hold(what_if_report):
+    """带决策断言的情景不仅要目标对，开设集合也要对。"""
+    rows = [
+        row
+        for result in what_if_report["results"]
+        for row in result["scenarios"]
+        if row["expected_opened"] is not None or row["expected_closed"] is not None
+    ]
+
+    assert len(rows) >= 3, "至少要有 3 个情景锁住开设决策"
+    assert any(row["expected_closed"] is not None for row in rows)
+    assert any(row["expected_opened"] == [] for row in rows)
+    for row in rows:
+        assert row["passed"], row["detail"]
+        if row["expected_opened"] is not None:
+            assert row["opened_ok"] is True
+            assert row["opened"] == row["expected_opened"]
+        if row["expected_closed"] is not None:
+            assert row["closed_ok"] is True
+
+
+def test_what_if_opened_mismatch_fails_the_row(cases):
+    case = next(c for c in cases if c["id"] == "p_median_community")
+    case = _normalize_case(
+        {
+            **case,
+            "scenarios": [
+                {
+                    "id": "p=4 决策不符",
+                    "overrides": {"p": 4},
+                    "expected_objective": 2050,
+                    "expected_opened": [0, 1, 2, 3],
+                }
+            ],
+        },
+        "test",
+    )
+
+    row = run_what_if([case])["results"][0]["scenarios"][0]
+
+    assert not row["passed"]
+    assert row["opened"] == [0, 1, 2, 4]
+    assert row["expected_opened"] == [0, 1, 2, 3]
+    assert row["opened_ok"] is False
+    assert "开设集合" in row["detail"]
+    assert "开设集合" in row["agent_feedback"]
+    assert "重新求解" in row["agent_feedback"]
+
+
+def test_what_if_closed_mismatch_fails_the_row(cases):
+    case = next(c for c in cases if c["id"] == "p_median_force_open")
+    case = _normalize_case(
+        {
+            **case,
+            "scenarios": [
+                {
+                    "id": "强制 A 与 B",
+                    "overrides": {"forced_open": ["A", "B"]},
+                    "expected_objective": 2240,
+                    "expected_closed": [0],
+                }
+            ],
+        },
+        "test",
+    )
+
+    row = run_what_if([case])["results"][0]["scenarios"][0]
+
+    assert not row["passed"]
+    assert row["opened"] == [0, 1, 3]
+    assert row["closed_ok"] is False
+    assert "期望关闭的设施被开设：[0]" in row["detail"]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "overrides", "expected_opened"),
+    [
+        ("p_median_community", {"p": 4}, [0, 1, 2, 4]),
+        ("cappmed_1", {"p": 6}, [2, 11, 18, 20, 37, 47]),
+        ("p_median_force_open", {"forced_open": ["A", "B"]}, [0, 1, 3]),
+    ],
+)
+def test_named_scenario_decision_values(cases, case_id, overrides, expected_opened):
+    """三个指定情景的真实开设集合，与 scenario 里的 expected_opened 互为回归。"""
+    from benchmarks.run_benchmark import _opened_facilities
+    from core.block_model import prepare_overrides
+    from core.problem_ir import ProblemIR
+
+    case = next(c for c in cases if c["id"] == case_id)
+    ir = ProblemIR(_normalized_ir(case))
+    result = solve_ir(ir.with_overrides(prepare_overrides(ir.data, overrides)).data)
+
+    assert result.status == "Optimal"
+    assert _opened_facilities(result.variables) == expected_opened
 
 
 def test_what_if_tier_requires_scenarios():
@@ -441,6 +543,84 @@ def test_what_if_expected_objective_must_be_numeric():
 
     with pytest.raises(ValueError, match="必须是数值"):
         _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+def test_what_if_decision_assertion_must_be_a_list():
+    scenario = {
+        "id": "s",
+        "overrides": {"p": 1},
+        "expected_objective": 0,
+        "expected_opened": 0,
+    }
+
+    with pytest.raises(ValueError, match="必须是列表"):
+        _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+@pytest.mark.parametrize(
+    "decisions",
+    [
+        {"expected_opened": [-1]},
+        {"expected_opened": ["0"]},
+        {"expected_closed": [True]},
+    ],
+)
+def test_what_if_decision_indices_must_be_non_negative_integers(decisions):
+    scenario = {"id": "s", "overrides": {"p": 1}, "expected_objective": 0, **decisions}
+
+    with pytest.raises(ValueError, match="0-based 非负整数下标"):
+        _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+def test_what_if_decision_indices_must_be_unique():
+    scenario = {
+        "id": "s",
+        "overrides": {"p": 1},
+        "expected_objective": 0,
+        "expected_opened": [0, 0],
+    }
+
+    with pytest.raises(ValueError, match="重复下标"):
+        _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+def test_what_if_opened_and_closed_must_not_overlap():
+    scenario = {
+        "id": "s",
+        "overrides": {"p": 1},
+        "expected_objective": 0,
+        "expected_opened": [0, 1],
+        "expected_closed": [1],
+    }
+
+    with pytest.raises(ValueError, match="不能同时出现"):
+        _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+def test_infeasible_scenario_cannot_assert_decisions():
+    scenario = {
+        "id": "s",
+        "overrides": {"p": 2},
+        "expected_status": "Infeasible",
+        "expected_opened": [0],
+    }
+
+    with pytest.raises(ValueError, match="不可行情景"):
+        _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+
+def test_empty_decision_assertions_are_allowed_on_infeasible_scenarios():
+    scenario = {
+        "id": "s",
+        "overrides": {"p": 2},
+        "expected_status": "Infeasible",
+        "expected_opened": [],
+        "expected_closed": [],
+    }
+
+    case = _normalize_case(_synthetic_what_if(scenarios=[scenario]), "test")
+
+    assert case["scenarios"][0]["expected_opened"] == []
 
 
 def test_what_if_requires_a_declared_baseline():

@@ -26,6 +26,7 @@ import yaml
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 
 from hamlet.core import CodeAgent, LiteLLMModel
+from hamlet.core.local_python_executor import CodeOutput, LocalPythonExecutor
 
 from core.prompt_loader import load_system_prompt
 from tools import (
@@ -45,6 +46,12 @@ _CODE_BLOCK_TAGS: str | tuple[str, str] = "markdown"
 
 _PATCHED_ATTR = "_nl2or_parse_patched"
 _QUIET_PROMPT_ATTR = "_nl2or_prompt_quiet"
+_EXECUTOR_GUARD_ATTR = "_nl2or_executor_guarded"
+
+# Project packages that agent code must never import.  Tools are exposed as
+# callables in the interpreter; importing their modules bypasses that interface
+# and only produces an unhelpful "import not allowed" round trip.
+_PROJECT_PACKAGES = frozenset({"tools", "core", "utils", "agents", "benchmarks", "web", "main"})
 
 # DeepSeek 原生工具调用标记：<｜DSML｜ parameter name="code" ...>...</｜DSML｜ parameter>
 _DSML_CODE_RE = re.compile(
@@ -117,6 +124,123 @@ def _repair_code_output(text: str, tags: tuple[str, str]) -> list[str]:
     if len(blocks) > 1:
         return ["\n\n".join(blocks)]
     return []
+
+
+def _project_package_root(module: str) -> str | None:
+    """Return the root of *module* if it names an NL2OR package, else ``None``."""
+    root = module.split(".", 1)[0]
+    return root if root in _PROJECT_PACKAGES else None
+
+
+def _import_call_target(
+    call: ast.Call,
+    importlib_names: set[str],
+    import_module_names: set[str],
+) -> str | None:
+    """Return the constant module name of an ``importlib``/``__import__`` call."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        if func.id != "__import__" and func.id not in import_module_names:
+            return None
+    elif isinstance(func, ast.Attribute):
+        if func.attr not in {"import_module", "__import__"}:
+            return None
+        if not isinstance(func.value, ast.Name) or func.value.id not in importlib_names:
+            return None
+    else:
+        return None
+
+    argument: ast.expr | None = call.args[0] if call.args else None
+    if argument is None:
+        argument = next((kw.value for kw in call.keywords if kw.arg == "name"), None)
+    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+        return argument.value
+    return None
+
+
+def _guard_project_imports(code: str) -> None:
+    """Reject imports of NL2OR's own packages from agent-executed code.
+
+    HAMLET's interpreter already rejects them (they are absent from
+    ``authorized_imports``), but its error dumps the whole allow-list, which
+    invites the model to retry with another import instead of calling the tool.
+    This guard turns the mistake into one explicit instruction.
+
+    Only the roots in ``_PROJECT_PACKAGES`` are blocked; the standard library
+    and the modelling libraries (``pulp``, ``gurobipy``, ``scipy``, ``numpy``,
+    ``pandas``) remain importable.  The check is deliberately narrow: it reads
+    Import/ImportFrom statements and constant ``importlib.import_module`` /
+    ``__import__`` arguments, so dynamically built module names cannot be
+    checked without executing the code.
+
+    Raises:
+        ValueError: If *code* imports one of the project's own packages,
+            including their submodules.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return  # HAMLET reports syntax errors with line numbers itself.
+
+    importlib_names = {"importlib"}
+    import_module_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "importlib":
+                    importlib_names.add(alias.asname or "importlib")
+        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name in {"import_module", "__import__"}:
+                    import_module_names.add(alias.asname or alias.name)
+
+    for node in ast.walk(tree):
+        modules: list[str] = []
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                modules = [node.module]
+        elif isinstance(node, ast.Call):
+            target = _import_call_target(node, importlib_names, import_module_names)
+            if target is not None:
+                modules = [target]
+
+        for module in modules:
+            root = _project_package_root(module)
+            if root is not None:
+                # Deliberately do not echo the module or the authorized-import
+                # list: naming internal packages invites another import attempt.
+                raise ValueError("项目模块不能直接导入；工具必须直接调用，例如 solve_ir(...)。")
+
+
+class _GuardedLocalPythonExecutor(LocalPythonExecutor):
+    """Local executor that refuses imports of NL2OR's own packages."""
+
+    def __call__(self, code_action: str) -> CodeOutput:
+        _guard_project_imports(code_action)
+        return super().__call__(code_action)
+
+
+def _install_project_import_guard(agent: CodeAgent) -> None:
+    """Swap *agent*'s local executor for the guarded subclass.
+
+    ``CodeAgent.__init__`` creates the executor, so the swap happens after
+    construction.  Every ``run()`` re-sends tools and variables before the
+    first step, so the fresh executor loses no state.  Keeping the guard on
+    ``LocalPythonExecutor.__call__`` also covers HAMLET's multi-block path,
+    which executes the same executor in worker processes.
+    """
+    if getattr(agent, _EXECUTOR_GUARD_ATTR, False):
+        return
+    if agent.executor_type != "local":
+        return
+    executor_kwargs = dict(agent.executor_kwargs)
+    executor_kwargs.setdefault("max_print_outputs_length", agent.max_print_outputs_length)
+    agent.python_executor = _GuardedLocalPythonExecutor(
+        agent.additional_authorized_imports, **executor_kwargs
+    )
+    setattr(agent, _EXECUTOR_GUARD_ATTR, True)
 
 
 def _patch_hamlet_code_parsing() -> None:
@@ -284,6 +408,7 @@ def build_nl2or_agent(
             "os",
         ],
     )
+    _install_project_import_guard(agent)
     setattr(agent, "_nl2or_mode", mode)
 
     return agent

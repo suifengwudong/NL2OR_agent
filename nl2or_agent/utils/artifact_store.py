@@ -505,8 +505,11 @@ class ArtifactStore:
         if not isinstance(overrides, dict) or not overrides:
             raise ArtifactError("参数补丁需要至少一个 override")
         base = self.load_model_artifact(base_model_id)
-        base_ir = self.effective_ir(base)
-        patched = _apply_patch(base_ir, overrides)
+        root, inherited = self._flatten_patch_chain(base)
+        # Parent overrides stay in the delta; the child's values win on collisions.
+        combined = {**inherited, **overrides}
+        base_ir = self.effective_ir(root)
+        patched = _apply_patch(base_ir, combined)
         report = validate_problem_ir(patched)
         if _skeleton_signature(base_ir) != _skeleton_signature(report["normalized_ir"]):
             raise ArtifactError(
@@ -518,13 +521,14 @@ class ArtifactStore:
         status = "valid" if validation["valid"] else "invalid"
 
         with _LOCK:
+            base_ids = {root.artifact_id, base.artifact_id}
             duplicates = [
                 item
                 for item in self.list_models()
                 if item.is_patch
                 and item.fingerprint == fingerprint
                 and item.base_model_ref is not None
-                and item.base_model_ref.artifact_id == base.artifact_id
+                and item.base_model_ref.artifact_id in base_ids
             ]
             if duplicates and not revise:
                 return duplicates[0]
@@ -541,7 +545,7 @@ class ArtifactStore:
                 if not revise:
                     same_base = (
                         current.base_model_ref is not None
-                        and current.base_model_ref.artifact_id == base.artifact_id
+                        and current.base_model_ref.artifact_id in base_ids
                     )
                     if current.fingerprint == fingerprint and same_base:
                         return current
@@ -559,8 +563,8 @@ class ArtifactStore:
                 source=dict(source or {"type": "create_model_patch", "tool_generated": True}),
                 report=None,
                 validation=validation,
-                base_model_ref=ModelRef(base.artifact_id, base.name, base.fingerprint),
-                overrides=dict(overrides),
+                base_model_ref=ModelRef(root.artifact_id, root.name, root.fingerprint),
+                overrides=dict(combined),
             )
             _atomic_write_json(self._artifact_file(artifact_id), artifact.to_dict())
             return artifact
@@ -657,6 +661,28 @@ class ArtifactStore:
         base_ir = self.effective_ir(base)
         report = validate_problem_ir(_apply_patch(base_ir, artifact.overrides))
         return report["normalized_ir"]
+
+    def _flatten_patch_chain(self, artifact: ModelArtifact) -> tuple[ModelArtifact, dict[str, Any]]:
+        """Return the non-patch root model and the overrides merged below it.
+
+        Old nested patches still resolve recursively.  New patches are built on
+        the root so that no patch depends on another patch.
+        """
+        chain: list[ModelArtifact] = []
+        seen: set[str] = set()
+        current: ModelArtifact = artifact
+        while current.is_patch:
+            if current.artifact_id in seen:
+                raise ArtifactError(f"补丁链出现环：{current.artifact_id}")
+            seen.add(current.artifact_id)
+            chain.append(current)
+            if current.base_model_ref is None:
+                raise ArtifactError(f"补丁 {current.artifact_id} 缺少 base_model_ref")
+            current = self.load_model_artifact(current.base_model_ref.artifact_id)
+        merged: dict[str, Any] = {}
+        for patch in reversed(chain):
+            merged.update(patch.overrides)
+        return current, merged
 
     def find_models_by_fingerprint(
         self, fingerprint: str, *, valid_only: bool = False

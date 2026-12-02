@@ -348,7 +348,15 @@ def render_model_summary(store: ArtifactStore, *, selected_id: str | None = None
             if selected_id == model.artifact_id or selected_id in selected_versions
             else ""
         )
-        kind_label = "baseline" if model.artifact_id == baseline_id else model.kind
+        kind_label = (
+            "当前基准"
+            if model.artifact_id == baseline_id
+            else {
+                "parameter_patch": "参数补丁",
+                "scenario": "情景模型",
+                "legacy": "旧版模型",
+            }.get(model.kind, model.kind)
+        )
         rows.append(
             f"| {model.name}{marker} | {kind_label} | {model.validation_status} | "
             f"{solve_text} | {objective} | {model.saved_at} |"

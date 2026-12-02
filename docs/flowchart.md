@@ -182,6 +182,25 @@ flowchart TD
 
 工具全集见 `nl2or_agent/tools/`（7 个项目工具 + HAMLET 自带 `final_answer`）；模型库与系统提示词的关系、占位符与校验契约见 `docs/AGENT.md`。
 
+#### what-if 数据链
+
+what-if 不新增执行模块，仍是同一 `solve_ir` 路径上的一次求解；补丁与结构情景都以 artifact 形式参与，不扩展 IR 字段。
+
+```text
+baseline model artifact（model_*）
+        │
+        ├─ 参数补丁 patch_*（扁平：根 base_model_ref + 合并 overrides，skeleton 不变）
+        └─ 结构情景 model artifact（kind=scenario，重新校验的完整 IR）
+                │
+                ▼
+        solve artifact（solve_*，记录 model_ref、模型指纹与 overrides）
+                │  基准 solve 同指纹，且基准与情景均为 Optimal
+                ▼
+        情景差异（相对基准）：目标值 delta/百分比 + 决策变量变化
+```
+
+差异段由 `core/report.py::render_scenario_diff` 从基准 solve 与情景 solve 的求解结果生成，参数补丁与结构情景都适用：参数补丁以根完整模型为基准，结构情景以 baseline 为基准；基准缺失、指纹相同或同一 artifact 时跳过。补丁创建时扁平化，不依赖其他补丁；块集合、目标或实体变化必须走 `validate_problem_ir` 另建结构情景。
+
 ### 活动图 → Agent 执行步骤
 
 | 活动图步骤 | HAMLET 实现 | 位置 |

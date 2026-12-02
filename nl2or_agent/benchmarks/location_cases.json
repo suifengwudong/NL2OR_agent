@@ -376,7 +376,16 @@
               ]
             ]
           },
-          "expected_objective": 2210
+          "expected_objective": 2210,
+          "expected_opened": [
+            1,
+            2,
+            4
+          ],
+          "expected_closed": [
+            0,
+            3
+          ]
         }
       ]
     },
@@ -521,7 +530,11 @@
               3
             ]
           },
-          "expected_objective": 25
+          "expected_objective": 25,
+          "expected_opened": [
+            1,
+            3
+          ]
         },
         {
           "id": "容量不足（不可行）",
@@ -669,7 +682,8 @@
           "overrides": {
             "opening_budget": 0
           },
-          "expected_objective": 0
+          "expected_objective": 0,
+          "expected_opened": []
         }
       ]
     },
@@ -1109,7 +1123,8 @@
           "overrides": {
             "facility_capacity": [400, 550, 450, 600, 450]
           },
-          "expected_objective": 47700
+          "expected_objective": 47700,
+          "expected_opened": [0, 1, 2, 3]
         },
         {
           "id": "城东仓月租涨到 20000",
