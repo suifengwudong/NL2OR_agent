@@ -111,7 +111,7 @@ LLM 不抄写数学模型与结果报表；答复中的两段权威文本由运�
 
 - `tests/test_agent.py`（提示词内容与静音）、`tests/test_ir_schema.py`（报告契约与 artifact 元数据）、`tests/test_what_if.py`（solve_ir 产物与求解关联）、`tests/test_what_if_plan.py`（正向/反向/组合/上下文审计）、`tests/test_validation.py`（L0–L4）、`tests/test_output_format.py`（占位符/AnswerManifest）、`tests/test_artifact_store.py`（版本、索引、legacy、imports）、`tests/test_problem_ir.py`（指纹归一）、`tests/test_main.py`（模型汇总/选择/历史）、`tests/test_model_library.py`（检索契约）、`tests/test_ir_catalog.py`（无目录渲染函数）；
 - `nl2or_agent/README.md`（目录树、结构图、更新记录）、`issues/README.md`（归档）、本文、`issues/2026-12-09-what-if/what-if.md`、`issues/2026-12-09-what-if/validation.md`、`issues/2026-12-09-what-if/model-library.md`、`issues/2026-12-09-what-if/context-audit.md`；
-- `docs/flowchart.md` 与 `report/flowcharts.md` 的 HAMLET 实现映射段。
+- `docs/flowchart.md` 与 `docs/flowchart.md` 的 HAMLET 实现映射段。
 
 ## 9. 模型 Artifact 与回答引用
 
@@ -197,8 +197,9 @@ What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，�
 - artifact 记录 `source.authoring`：正向 `software_pattern`，反向 `llm_semantic`。
 - `promote=True` 只生成 `library_promotion` proposal，不直接写库。
 - 已删除 goal search（目标反解）；它不是本设计的指标。
+- 恢复历史会话时，`agents/runtime.py::_session_context` 把 baseline model/solve artifact id 追加到系统提示词；新 agent 不需要用户重述题面。`interactive` 确认后必须在同一回合完成 `solve_ir` 并给出完整 `[SOLVE_RESULT]` 答复；“正在求解”不能作为最终答复。
 
-验收：`tests/test_what_if_plan.py`、`tests/test_validation.py`。
+验收：`tests/test_what_if_plan.py`、`tests/test_validation.py`、`tests/test_runtime.py`（历史上下文与状态话术拒绝）。
 
 ## 13. Validation 分层
 
@@ -215,7 +216,7 @@ What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，�
 ## 14. 模型库：维护层 vs 建模层
 
 - 模板（`models.json`）是“有名字的常用组合”，不是模型空间边界。
-- `src/core/library_audit.candidate_compositions` 枚举合法的一块增量和目标替换，形成组合空间（当前 162 个规格）。
+- `src/core/library_audit.candidate_compositions` 枚举合法的一块增量和目标替换，形成组合空间（当前 173 个规格）。
 - `src/core/model_assembly.compose_ir` 只允许库内块/目标；`compose_model` 先生成 pending proposal，批准后才保存为 `kind="composed"` 会话 artifact；匹配已有模板时更新 `problem_families`。
 - 正向结构 pattern 与反向 LLM 组合都走同一套 `validate_problem_ir`；数据 pattern/数据提案只产生 patch。
 - 晋升模板必须人工审批、补测试/benchmark，不能由 agent 直接写 `models.json`。

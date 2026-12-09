@@ -11,7 +11,7 @@ search_model_library("选址 容量")   → 候选模型索引 + 可组合块
 describe_model("capacitated_facility_location") → 该模板的必需块、目标块、参数、变量
 ```
 
-模型库本身（`models.json` / `constraint_blocks.json`）不进入系统提示词；提示词只包含检索协议、IR 格式和建模规则。这样库从 19 个模板扩到 100 个时，提示词长度不变。
+模型库本身（`models.json` / `constraint_blocks.json`）不进入系统提示词；提示词只包含检索协议、IR 格式和建模规则。这样库从 21 个模板扩到 100 个时，提示词长度不变。
 
 > 注意一个容易误判的边界：提示词里仍会出现少量**示例 id**（如“不要把 `weighted_service_distance_objective` 这类内部 id 写进答复”）和**参数名**（如 `opening_budget`）。它们是个别示例，不是目录；审计脚本会区分“示例出现”与“完整目录被列出”。
 
@@ -47,12 +47,12 @@ assert load_system_prompt("automatic") == plain
 
 ## 运行时日志证据
 
-原始文件已复制到 `report/evidence/`：
+原始文件已复制到 `issues/2026-12-09-what-if/context-audit.md`：
 
-- `report/evidence/latency_probe.json`
-- `report/evidence/latency_probe.out`
-- `report/evidence/bench_t3_old_prompt_head.txt`
-- `report/evidence/bench_t3_old_catalog.txt`
+- `issues/2026-12-09-what-if/context-audit.mdlatency_probe.json`
+- `issues/2026-12-09-what-if/context-audit.mdlatency_probe.out`
+- `issues/2026-12-09-what-if/context-audit.mdbench_t3_old_prompt_head.txt`
+- `issues/2026-12-09-what-if/context-audit.mdbench_t3_old_catalog.txt`
 
 ### 1. 当前实现：LLM 实际发起了自然语言检索
 
@@ -101,13 +101,12 @@ turn2  tool solve_ir
 ```bash
 cd nl2or_agent
 uv run python benchmarks/audit_context.py
-uv run python benchmarks/audit_context.py --write ../report/context_audit.md
 ```
 
-本次结果（`report/context_audit.md`）：
+本次结果（context audit stdout）：
 
 ```text
-interactive: prompt 19380 chars; bank 19 concrete models / 1 family / 26 blocks
+interactive: prompt 19380 chars; bank 21 concrete models / 1 family / 27 blocks
              model ids named: 2 (assignment, knapsack)
              block ids named:  3 (examples only)
              full catalog in prompt: False
@@ -123,7 +122,7 @@ automatic:   prompt 18984 chars; same bank; full catalog in prompt: False
 cd nl2or_agent
 uv run pytest tests/test_agent.py::TestLoadSystemPrompt::test_prompt_size_is_independent_of_the_block_catalog -q
 uv run python benchmarks/audit_context.py
-uv run python -m json.tool ../report/evidence/latency_probe.json | Select-Object -First 80
+uv run python -m json.tool ../issues/2026-12-09-what-if/context-audit.mdlatency_probe.json | Select-Object -First 80
 ```
 
 ## 结论如何影响后续设计

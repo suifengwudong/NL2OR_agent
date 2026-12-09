@@ -56,6 +56,8 @@ uv run pytest tests/                # 集成测试
 uv run python src/main.py --mode web    # NiceGUI 界面，说明见「使用 NiceGUI 界面」
 ```
 
+> VSCode / Pylance：项目根与 `nl2or_agent/` 都提供了 `pyrightconfig.json`，`extraPaths` 指向 `src`；如仍报 `agents` / `utils` 无法解析，执行 “Developer: Reload Window” 让 Pylance 重新读取配置。
+
 ## Benchmark 评测与结果
 
 `benchmarks/` 提供五层评测，T1、T2、T4、T5 不依赖 LLM。块的语义只有一处实现（`src/core/block_model.py`），最优值来自独立求解与 OR-Library 的已发表值；用例 schema、命令与外部 benchmark 调研见 `benchmarks/README.md`。
@@ -112,7 +114,7 @@ nl2or_agent/
 │   │   └── what_if_patterns.json   # 正向 what-if pattern（外部数据）
 │   └── workspace/          # 会话工作区
 │
-├── benchmarks/             # 五层评测 + context/library audit 脚本
+├── benchmarks/             # 五层评测 + context/library/location coverage 脚本
 ├── prompts/                # 系统提示词与工作流
 └── tests/                  # pytest
 ```
@@ -317,7 +319,7 @@ what-if 求解结果带「情景差异（相对基准）」段：目标值 delta
 
 ## 更新记录
 
-- **2026-12-09** src layout + 两条 what-if 路径 + validation + HITL + 模型组合：主体代码移入 `src/`；正向 `what_if(plan_forward/run_forward)` 由软件读取 `data/model_bank/what_if_patterns.json` 组合数据情景（patch）或结构情景（model）；反向 `compose_model` 由 LLM 提交 `data_only`/`structural` 提案，先校验/proposal，批准后落盘/求解；`interactive=stepwise`、`automatic=end_to_end` 两个 HITL 策略；模型库拆出 `objective_blocks.json`（目标函数库）并新增组合空间普查（19 模板/26 块/162 个可执行组合候选）；原 `create_model_patch` + `solve_ir` 接口保留，goal search 删除；求解后 L3 用同一 `build_model` 重算目标、逐条约束和变量域，答复层校验 Objective 与引用 solve；详细笔记见 `issues/2026-12-09-what-if/`，流程图见 `report/flowcharts.md` 与 `report/figures/*.svg|png`。
+- **2026-12-09** src layout + 两条 what-if 路径 + validation + HITL + 模型组合：主体代码移入 `src/`；正向 `what_if(plan_forward/run_forward)` 由软件读取 `data/model_bank/what_if_patterns.json` 组合数据情景（patch）或结构情景（model）；反向 `compose_model` 由 LLM 提交 `data_only`/`structural` 提案，先校验/proposal，批准后落盘/求解；`interactive=stepwise`、`automatic=end_to_end` 两个 HITL 策略；模型库拆出 `objective_blocks.json`（目标函数库）并新增组合空间普查（21 模板/27 块/173 个可执行组合候选）；原 `create_model_patch` + `solve_ir` 接口保留，goal search 删除；求解后 L3 用同一 `build_model` 重算目标、逐条约束和变量域，答复层校验 Objective 与引用 solve；详细笔记见 `issues/2026-12-09-what-if/`，流程图见 `docs/flowchart.md`。
 - **2026-12-02** Web 界面从 Gradio 迁移到 NiceGUI：应用壳层（历史抽屉、状态顶栏、深色模式）、对话 / 模型 / 代码三视图、流式 agent 步骤、KaTeX 公式渲染（`web/markdown.py` 保护 LaTeX 不被 Markdown 解析器转义）、模型统计卡与版本选择、CodeMirror 脚本编辑；`src/agents/runtime.py` 新增 `on_event` 流式回合；`main.py` 新增 `--host` / `--port` / `--no-browser`。
 - **2026-11-26** 模型从 Session 属性升级为会话 artifact：`utils/artifact_store.py` 采用最简扁平布局 `artifacts/model_<id>.json` / `patch_<id>.json` / `solve_<id>.json` / `state.json`，不做 index、指针目录或 answers/imports；完整模型只存 `report`、`normalized_ir` 落盘前去 prose/空参数（指纹不变），新会话不再写旧 `model.json`；新增 `create_model_patch` 只存参数 delta（base + overrides），`solve_ir` 只求解、不建模型；`validate_problem_ir` / `solve_ir` 返回 artifact 元数据并按指纹关联；`[MODEL_MATH:name]` / `[SOLVE_RESULT:name]` 支持命名引用，回答引用内联到 `conversation.jsonl`；模型 tab 显示模型/补丁汇总、版本与关联求解；旧 `model.json` / `solve_result.json` 只读兼容。
 - **2026-11-13** 修正「模型已变更」误报：`fixed_cost`/`demand` 等按键数据按实体顺序归一为列表；指纹改为只哈希可执行模型内容（忽略说明文字、块顺序、`missing_data`），并对 `[MODEL_MATH\]` 这类转义占位符做展开容忍。提示词新增「缺数据先反问」规则：必需数据缺失时不建模、不填占位，先列出缺失项；同时要求每条消息为单个 python 块、答复放在 `final_answer` 内。

@@ -3,7 +3,7 @@
 Usage:
     uv run python benchmarks/library_audit.py
     uv run python benchmarks/library_audit.py --json
-    uv run python benchmarks/library_audit.py --write ../report/library_richness.md
+    uv run python benchmarks/library_audit.py
 """
 
 from __future__ import annotations

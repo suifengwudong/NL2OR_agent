@@ -39,6 +39,8 @@ dev = [
 ]
 
 [tool.pyright]
+extraPaths = ["src"]
+include = ["src", "benchmarks", "tests"]
 exclude = [".venv/**", "data/workspace/sessions/**"]
 
 [tool.ruff]

@@ -86,6 +86,50 @@ def _model_ready(session) -> bool:
     return ArtifactStore(session).has_models()
 
 
+def _session_context(session) -> str:
+    """Describe existing artifacts so a resumed agent does not ask for data again."""
+    store = ArtifactStore(session)
+    models = store.list_models(current_only=True)
+    if not models:
+        return ""
+    baseline = store.get_baseline_model()
+    lines = [
+        "## Existing session context",
+        "",
+        "This is a resumed session. The following artifacts already exist; do not ask",
+        "the user to restate the problem or the data. Reuse these ids with solve_ir /",
+        "model_math / what_if.",
+        "",
+    ]
+    if baseline is not None:
+        ir = store.effective_ir(baseline)
+        families = ", ".join(
+            str(item.get("id")) for item in ir.get("problem_families") or [] if item.get("id")
+        )
+        objective = str((ir.get("objective") or {}).get("block_id") or "")
+        lines.extend(
+            [
+                f"- baseline model: {baseline.name} (`{baseline.artifact_id}`), "
+                f"kind={baseline.kind}, validation={baseline.validation_status}",
+                f"  families: {families or '—'}; objective: {objective or '—'}",
+            ]
+        )
+        baseline_solve = store.latest_solve_for_model(baseline.artifact_id)
+        if baseline_solve is not None:
+            lines.append(
+                f"- baseline solve: {baseline_solve.name} (`{baseline_solve.artifact_id}`), "
+                f"status={baseline_solve.status}, objective={baseline_solve.objective}"
+            )
+    else:
+        lines.append("- no baseline model; recent model artifacts:")
+    for model in models[-4:]:
+        lines.append(
+            f"  - {model.name} (`{model.artifact_id}`), kind={model.kind}, "
+            f"validation={model.validation_status}"
+        )
+    return "\n".join(lines)
+
+
 def _truncate(text: str, limit: int) -> str:
     text = text.strip()
     if len(text) <= limit:
@@ -185,6 +229,19 @@ def _check_objective_claims(raw_text: str, manifest: AnswerManifest, session: An
         raise ValueError("答复写了 Objective 数字，但本轮没有对应的求解结果；请先调用 solve_ir")
 
 
+def _check_status_only_answer(raw_text: str, session: Any) -> None:
+    """Reject a status sentence used as the final answer after a solve exists."""
+    text = (raw_text or "").strip()
+    if "正在求解" not in text:
+        return
+    if "[SOLVE_RESULT" in text or "[MODEL_MATH" in text:
+        return
+    if ArtifactStore(session).has_solves():
+        raise ValueError(
+            "已存在求解结果，但最终答复只有“正在求解”状态；请用 [SOLVE_RESULT] 给出完整结果"
+        )
+
+
 def _run_agent(
     active_agent: Any, message: str, on_event: Callable[[TurnEvent], None] | None
 ) -> str:
@@ -273,11 +330,16 @@ def run_turn(
         assert active_agent is not None
 
         hydrate_agent_history(active_agent, session.load_conversation())
-        apply_agent_mode(active_agent, mode)
+        session_context = _session_context(session)
+        if session_context:
+            apply_agent_mode(active_agent, mode, session_context=session_context)
+        else:
+            apply_agent_mode(active_agent, mode)
         session.save_conversation_entry(role="user", content=message.strip())
         raw_text = _run_agent(active_agent, message.strip(), on_event)
         for attempt in range(2):
             try:
+                _check_status_only_answer(raw_text, session)
                 manifest = AnswerManifest(session_id=sid)
                 answer = expand_placeholders(
                     format_agent_output(raw_text), session, manifest=manifest

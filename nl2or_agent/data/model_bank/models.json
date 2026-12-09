@@ -820,6 +820,81 @@
           "description": "a_ij，设施 j 能否覆盖需求点 i"
         }
       ]
+    },
+    {
+      "id": "set_covering_budget",
+      "class": "location_problem",
+      "name": "预算约束集合覆盖",
+      "description": "在固定开设预算内选择设施，使每个需求点至少被一个设施覆盖。",
+      "blocks": [
+        "cover_each_demand_at_least_once",
+        "opening_budget"
+      ],
+      "objective_block": "facility_opening_cost_objective",
+      "variables": [
+        {
+          "symbol": "y_j",
+          "type": "binary",
+          "meaning": "是否在候选点 j 开设设施"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "coverage_matrix",
+          "type": "dict",
+          "required": true,
+          "description": "a_ij，候选设施 j 是否覆盖需求点 i"
+        },
+        {
+          "name": "fixed_cost",
+          "type": "dict",
+          "required": true,
+          "description": "f_j，设施 j 的固定开设成本"
+        },
+        {
+          "name": "opening_budget",
+          "type": "number",
+          "required": true,
+          "description": "B，固定成本预算上限"
+        }
+      ]
+    },
+    {
+      "id": "k_coverage",
+      "class": "location_problem",
+      "name": "k-覆盖选址",
+      "description": "每个需求点至少被 k 个已开设设施覆盖，最小化设施开设成本。",
+      "blocks": [
+        "cover_each_demand_k_times"
+      ],
+      "objective_block": "facility_opening_cost_objective",
+      "variables": [
+        {
+          "symbol": "y_j",
+          "type": "binary",
+          "meaning": "是否在候选点 j 开设设施"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "coverage_matrix",
+          "type": "dict",
+          "required": true,
+          "description": "a_ij，候选设施 j 是否覆盖需求点 i"
+        },
+        {
+          "name": "coverage_requirement",
+          "type": "integer",
+          "required": true,
+          "description": "k，每个需求点至少需要的覆盖设施数"
+        },
+        {
+          "name": "fixed_cost",
+          "type": "dict",
+          "required": false,
+          "description": "f_j，设施 j 的固定开设成本；省略时按 1"
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "include": [
+    "src",
+    "benchmarks",
+    "tests"
+  ],
+  "extraPaths": [
+    "src"
+  ],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic"
+}

@@ -74,6 +74,71 @@ def test_turn_logs_both_roles_and_returns_artifacts():
     assert _entries(result.session_id)[1]["content"] == "最优目标值 220"
 
 
+def test_resumed_session_context_names_the_existing_baseline_and_solve():
+    from core.ir_validate import validate_problem_ir
+    from utils.artifact_store import ArtifactStore
+
+    session = Session(session_id="resume01")
+    store = ArtifactStore(session)
+    report = validate_problem_ir(
+        {
+            "problem_families": [{"id": "p_median"}],
+            "entities": {"I": {"size": 2}, "J": {"size": 2}},
+            "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+            "constraint_blocks": [
+                {"block_id": "assign_each_demand_once"},
+                {"block_id": "link_assignment_to_open"},
+                {"block_id": "cardinality_open_p_facilities"},
+            ],
+            "objective": {"block_id": "weighted_service_distance_objective"},
+        }
+    )
+    model = store.save_model_artifact(report, name="baseline", kind="baseline")
+    solve = store.save_solve_artifact(
+        report["normalized_ir"], status="Optimal", objective=10, text="[RESULT] Objective: 10"
+    )
+    agent = _Agent("答案")
+
+    with patch("agents.runtime.apply_agent_mode") as apply_mode:
+        run_turn("继续", session_id="resume01", mode="interactive", agent=agent)
+
+    context = apply_mode.call_args.kwargs["session_context"]
+    assert model.artifact_id in context
+    assert solve.artifact_id in context
+    assert "objective=10.0" in context
+
+
+def test_status_only_answer_is_rejected_when_a_solve_exists():
+    from core.ir_validate import validate_problem_ir
+    from utils.artifact_store import ArtifactStore
+
+    session = Session(session_id="status01")
+    store = ArtifactStore(session)
+    report = validate_problem_ir(
+        {
+            "problem_families": [{"id": "p_median"}],
+            "entities": {"I": {"size": 2}, "J": {"size": 2}},
+            "parameters": {"p": 1, "distance": [[1, 2], [2, 1]]},
+            "constraint_blocks": [
+                {"block_id": "assign_each_demand_once"},
+                {"block_id": "link_assignment_to_open"},
+                {"block_id": "cardinality_open_p_facilities"},
+            ],
+            "objective": {"block_id": "weighted_service_distance_objective"},
+        }
+    )
+    store.save_model_artifact(report, name="baseline", kind="baseline")
+    store.save_solve_artifact(
+        report["normalized_ir"], status="Optimal", objective=10, text="[RESULT] Objective: 10"
+    )
+    agent = _RetryAgent(["已确认，正在求解。", "已确认，正在求解。"])
+
+    result = run_turn("确认", session_id="status01", mode="interactive", agent=agent)
+
+    assert result.error
+    assert "正在求解" not in result.answer
+
+
 def test_turn_records_the_error_and_keeps_the_session():
     agent = _Agent(error=RuntimeError("模型不可用"))
 

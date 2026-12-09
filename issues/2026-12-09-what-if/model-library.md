@@ -9,17 +9,17 @@
 | 成本 | 每个新块都要维护公式、代码、测试、兼容性 | 组合本身成本低；错误组合由 validator 拦住 |
 | 指标 | 块数、类别覆盖、可执行覆盖率、元数据完整率、测试/benchmark 覆盖 | 模板数、合法组合数、benchmark 覆盖、真实需求覆盖 |
 
-当前基线（`report/library_richness.md`）：
+当前基线（library audit stdout）：
 
 ```text
-models / families / blocks: 19 / 1 / 26
-executable templates: 15
-candidate compositions: 162 (162 executable)
+models / families / blocks: 21 / 1 / 27
+executable templates: 17
+candidate compositions: 173 (173 executable)
   block additions: 85
-  objective alternatives: 77
+  objective alternatives: 88
 ```
 
-**关键点**：`models.json` 里的 19 个模板不是模型空间的全部。模板是“有名字的常用组合”；真正的表达能力来自块集合与目标的组合。
+**关键点**：`models.json` 里的 21 个模板不是模型空间的全部。模板是“有名字的常用组合”；真正的表达能力来自块集合与目标的组合。
 
 ## 2. 组合空间
 
@@ -28,7 +28,7 @@ candidate compositions: 162 (162 executable)
 1. **加一个可选块**：从模板/族的 `optional_blocks` 中取，检查类别冲突、`requires_one_of`、可执行语义；
 2. **换目标块**：从同类别模型的 `typical_models` 中取，检查目标块的可执行语义与激活块（例如覆盖目标需要 coverage 激活块）。
 
-候选去重后得到 162 个模型规格。它们还没有绑定数据，因此不会被直接求解；`compose_model` 在具体基准模型上验证并生成会话级 artifact。
+候选去重后得到 173 个模型规格。它们还没有绑定数据，因此不会被直接求解；`compose_model` 在具体基准模型上验证并生成会话级 artifact。
 
 示例：
 
@@ -108,7 +108,6 @@ compose_model(
 cd nl2or_agent
 uv run python benchmarks/library_audit.py
 uv run python benchmarks/library_audit.py --candidates
-uv run python benchmarks/library_audit.py --write ../report/library_richness.md
 ```
 
 ## 8. 与检索/上下文的关系
@@ -126,6 +125,6 @@ what_if(plan_forward) → software 按 pattern 组合（正向）
 
 ## 9. 已知边界
 
-- 162 个候选是“规格级”枚举，不是“每个都保证有现实意义”；`compose_model` 的数据校验与 benchmark 才能确认可用性。
+- 173 个候选是“规格级”枚举，不是“每个都保证有现实意义”；`compose_model` 的数据校验与 benchmark 才能确认可用性。
 - 目标块替换的兼容性目前依赖 `typical_models` 启发式与激活块检查；更严格的兼容矩阵可以后续加入 `constraint_blocks.json`。
 - 模板晋升仍是人工流程；没有自动写库的入口。

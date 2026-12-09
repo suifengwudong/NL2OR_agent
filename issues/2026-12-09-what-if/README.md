@@ -4,7 +4,7 @@
 
 - `docs/AGENT.md` 第 1、12–15 节
 - `docs/flowchart.md`
-- `report/flowcharts.md`
+- `docs/flowchart.md`
 
 详细材料：
 
@@ -12,13 +12,13 @@
 |---|---|
 | `what-if.md` | 正向（software pattern）与反向（LLM 生成模型）两条路径；patch vs model；`compose_model` proposal 流程 |
 | `validation.md` | L0–L4：库、IR、数据补丁/结构情景、解、答复 |
-| `model-library.md` | 维护层 vs 建模层的丰富性；162 个组合候选；库晋升 |
+| `model-library.md` | 维护层 vs 建模层的丰富性；173 个组合候选；库晋升 |
 | `context-audit.md` | LLM 如何得知 OR 模型；自然检索 vs 历史硬编码；日志证据 |
 
 相关输出：
 
-- `report/context_audit.md`
-- `report/library_richness.md`
-- `report/evidence/`
-- `report/IMPLEMENTATION_REPORT.md`
-- `report/flowcharts.md`
+- context audit stdout
+- library audit stdout
+- `issues/2026-12-09-what-if/context-audit.md`
+- `docs/DESIGN.md`
+- `docs/flowchart.md`

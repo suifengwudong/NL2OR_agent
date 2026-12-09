@@ -1,0 +1,13 @@
+{
+  "include": [
+    "nl2or_agent/src",
+    "nl2or_agent/benchmarks",
+    "nl2or_agent/tests"
+  ],
+  "extraPaths": [
+    "nl2or_agent/src",
+    "nl2or_agent"
+  ],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic"
+}

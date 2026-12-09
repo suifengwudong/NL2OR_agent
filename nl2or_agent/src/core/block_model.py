@@ -47,6 +47,7 @@ _Y_BLOCKS = {
     "force_facility_open",
     "force_facility_closed",
     "cover_each_demand_at_least_once",
+    "cover_each_demand_k_times",
     "demand_coverage_activation",
     "facility_capacity",
     "opening_budget",
@@ -228,6 +229,13 @@ def _cover_each_demand(ctx: ModelContext) -> None:
         ctx.prob += pulp.lpSum(a[i][j] * y[j] for j in range(ctx.n_j)) >= 1
 
 
+def _cover_each_demand_k_times(ctx: ModelContext) -> None:
+    y, a = ctx.var["y"], ctx.matrix("coverage_matrix")
+    k = int(ctx.data.get("coverage_requirement") or 1)
+    for i in range(ctx.n_i):
+        ctx.prob += pulp.lpSum(a[i][j] * y[j] for j in range(ctx.n_j)) >= k
+
+
 def _coverage_activation(ctx: ModelContext) -> None:
     y, z, a = ctx.var["y"], ctx.var["z"], ctx.matrix("coverage_matrix")
     for i in range(ctx.n_i):
@@ -326,6 +334,7 @@ CONSTRAINT_BUILDERS: dict[str, ConstraintBuilder] = {
     "min_pairwise_distance_bound": _min_pairwise_distance_bound,
     "knapsack_capacity": _knapsack_capacity,
     "cover_each_demand_at_least_once": _cover_each_demand,
+    "cover_each_demand_k_times": _cover_each_demand_k_times,
     "demand_coverage_activation": _coverage_activation,
     "max_service_distance_bound": _max_service_distance_bound,
 }
@@ -366,6 +375,7 @@ READ_BLOCK_KEYS: dict[str, tuple[str, ...]] = {
     "min_pairwise_distance_bound": ("facility_distance",),
     "knapsack_capacity": ("capacity", "weight"),
     "cover_each_demand_at_least_once": ("coverage_matrix",),
+    "cover_each_demand_k_times": ("coverage_matrix", "coverage_requirement"),
     "demand_coverage_activation": ("coverage_matrix",),
     "max_service_distance_bound": ("distance",),
     "weighted_service_distance_objective": ("distance", "demand"),
@@ -421,7 +431,7 @@ def _check_override_value(key: str, value: Any, n_i: int, n_j: int) -> None:
     def fail(expected: str) -> None:
         raise ValueError(f"覆盖 {key!r} 的值应为{expected}，收到 {value!r}")
 
-    if key == "p":
+    if key in {"p", "coverage_requirement"}:
         if not _is_number(value) or value < 0 or float(value) != int(value):
             fail("非负整数")
         return

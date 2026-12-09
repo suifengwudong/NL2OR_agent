@@ -400,6 +400,34 @@
         }
       ],
       "template_snippet": "for i in demand_points:\n    m.addConstr(z[i] <= gp.quicksum(coverage_matrix[i, j] * x[i, j] for j in facilities), name=f'assignment_coverage_{i}')"
+    },
+    {
+      "id": "cover_each_demand_k_times",
+      "name": "需求至少覆盖 k 次",
+      "category": "coverage",
+      "aliases": [
+        "k_coverage",
+        "multiple_coverage",
+        "backup_coverage"
+      ],
+      "typical_models": [
+        "k_coverage"
+      ],
+      "description": "每个需求点至少被 k 个已开设设施覆盖",
+      "math": "\\sum_{j \\in J} a_{ij} y_j \\ge k, \\quad \\forall i \\in I",
+      "parameters": [
+        {
+          "name": "coverage_matrix",
+          "type": "dict",
+          "required": true
+        },
+        {
+          "name": "coverage_requirement",
+          "type": "integer",
+          "required": true
+        }
+      ],
+      "template_snippet": "for i in demand_points:\n    m.addConstr(gp.quicksum(a[i, j] * y[j] for j in facilities) >= k, name=f'k_cover_{i}')"
     }
   ]
 }

@@ -1,6 +1,6 @@
 # NL2OR 设计文档（实现对照，2026-12-09）
 
-> 本文描述**当前代码的实际结构**。约定性规则以 `docs/AGENT.md` 为准；流程图见 `docs/flowchart.md` 与 `report/flowcharts.md`。
+> 本文描述**当前代码的实际结构**。约定性规则以 `docs/AGENT.md` 为准；流程图见 `docs/flowchart.md` 与 `docs/flowchart.md`。
 >
 > 旧版设计中的 FastAPI + jq + SQLite + 手写 Gurobi 代码生成已不再使用；当前实现基于 HAMLET CodeAgent、NiceGUI、JSON artifact 与 PuLP/Gurobi 求解器。
 
@@ -29,7 +29,7 @@
 | Agent | 工作流 | `prompts/system.prompt.md` + `workflow.<interactive|automatic>.prompt.md` + `problem_ir_format.prompt.md` |
 | Tools | Agent 接口层 | 10 个项目工具（检索、校验、补丁、求解、what-if、审批、组合、文档、脚本） |
 | Core | 处理引擎 | IR 归一化/校验、块语义、模型库检索、报表、数学文档、validation、proposals、what-if pattern、composition、库审计、上下文审计 |
-| Data | 模型库 | `data/model_bank/{models,constraint_blocks,objective_blocks,what_if_patterns}.json` |
+| Data | 模型库 | `data/model_bank/{models,constraint_blocks,objective_blocks,what_if_patterns}.json`；覆盖清单在 `benchmarks/location_coverage.json` |
 | Data | 会话存储 | `data/workspace/sessions/<id>/`：`conversation.jsonl`、`artifacts/`、`code/` |
 | External | LLM | LiteLLM（通过 `HAMLET_MODEL_ID` 切换提供商） |
 | External | 求解器 | PuLP/CBC（默认）；Gurobipy 可选；`run_solver` 仅作库外块/手写代码退路 |
@@ -103,7 +103,7 @@ IR 的归一化/校验在 `src/core/ir_normalize.py` / `src/core/ir_validate.py`
 - `constraint_blocks.json`：约束块；字段 `category` / `math` / `parameters` / `typical_models` / `requires_one_of`；
 - `objective_blocks.json`：目标块；字段 `sense` / `math` / `parameters` / `requires_blocks` / `requires_one_of_blocks` / `typical_models`。
 - 块的可执行语义唯一实现于 `src/core/block_model.py`（`CONSTRAINT_BUILDERS` / `OBJECTIVE_BUILDERS`）。
-- 当前规模：19 个具体模型、1 个族、26 个块、15 个可执行模板。
+- 当前规模：21 个具体模型、1 个族、27 个块、17 个可执行模板。
 
 ### 3.3 会话 artifact
 
@@ -244,9 +244,10 @@ baseline
 |---|---|---|
 | 内容 | 块、参数、可执行语义、兼容规则、测试 | 模板、合法组合、会话组合模型、晋升候选 |
 | 指标 | 块数、类别覆盖、可执行覆盖率、元数据 | 模板数、合法组合数、benchmark 覆盖 |
-| 当前 | 26 块，15 个可执行模板 | 162 个合法组合候选（85 块增量 + 77 目标替换） |
+| 当前 | 27 块，17 个可执行模板 | 173 个合法组合候选（85 块增量 + 88 目标替换） |
 
 - `src/core/library_audit.py::candidate_compositions` 做组合空间普查；
+- `benchmarks/location_coverage.json` + `benchmarks/location_coverage.py` 维护 location 覆盖清单（template / component / composable / unsupported），输出 stdout；
 - `src/core/model_assembly.py::compose_ir` 只允许库内块/目标；
 - `compose_model` 先 proposal，批准后落盘；
 - 模板晋升必须人工审批、补测试/benchmark。
@@ -263,9 +264,9 @@ describe_model("capacitated_facility_location")
 ```
 
 - 回归测试：150 个合成块注入后提示词字节不变（`tests/test_agent.py`）。
-- 当前提示词约 19.4k 字符（interactive），库 19 模型/26 块，完整目录不在提示词。
+- 当前提示词约 19.4k 字符（interactive），库 19 模型/27 块，完整目录不在提示词。
 - 运行时证据：`.scratch/latency_probe.json`（2026-11-13）显示 agent 实际调用检索工具；历史对照：`nl2or_agent/.scratch/bench_t3.txt`（2026-10-26）显示旧版硬编码目录。
-- 详细审计见 `issues/2026-12-09-what-if/context-audit.md` 与 `report/context_audit.md`。
+- 详细审计见 `issues/2026-12-09-what-if/context-audit.md` 与 `issues/2026-12-09-what-if/context-audit.md`。
 
 ## 10. 运行与配置
 
@@ -299,10 +300,10 @@ uv run python benchmarks/run_benchmark.py --mode what_if  # T5
 
 当前基线（2026-12-09）：
 
-- 单元/集成测试：525 passed, 1 skipped；
-- T2 求解：30/30；
+- 单元/集成测试：530 passed, 1 skipped；
+- T2 求解：31/31；
 - T5 情景：20/20；
-- 组合空间：162 个可执行候选。
+- 组合空间：173 个可执行候选。
 
 ## 12. 扩展点
 
@@ -322,7 +323,7 @@ uv run python benchmarks/run_benchmark.py --mode what_if  # T5
 - `verify_solve` 验证返回变量满足模型，不证明全局最优；最优性由求解器状态负责。
 - 模板晋升仍是人工流程，agent 不能直接写 `models.json`。
 - Web 端 proposal 目前是文本审批 + 模型视图展示，没有图形化批准按钮。
-- 162 个组合候选是规格级枚举，不保证每个都有现实意义；需数据校验与 benchmark 确认。
+- 173 个组合候选是规格级枚举，不保证每个都有现实意义；需数据校验与 benchmark 确认。
 
 ## 14. 与旧版设计的差异
 

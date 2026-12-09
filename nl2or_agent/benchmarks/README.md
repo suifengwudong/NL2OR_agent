@@ -63,8 +63,9 @@ analyze_tightness(ir)         # 逐个去掉约束块，判断是否改变最优
 
 | 脚本 | 作用 |
 |---|---|
-| `benchmarks/audit_context.py` | 统计系统提示词长度、库规模、提示词中出现的模型/块 id，输出检索探针；证据写入 `report/context_audit.md` |
-| `benchmarks/library_audit.py` | 审计模型库引用、可执行语义、元数据，并普查组合空间（模板 + 一块增量 + 目标替换）；输出 `report/library_richness.md` |
+| `benchmarks/audit_context.py` | 统计系统提示词长度、库规模、提示词中出现的模型/块 id，输出检索探针；证据写入 `issues/2026-12-09-what-if/context-audit.md` |
+| `benchmarks/library_audit.py` | 审计模型库引用、可执行语义、元数据，并普查组合空间（模板 + 一块增量 + 目标替换）；输出 stdout |
+| `benchmarks/location_coverage.py` | 校验 `location_coverage.json` 的 template/component/composable/unsupported 状态；输出 stdout |
 
 这两个脚本用于回答“模型库是否进入提示词”“库的丰富性如何度量”，不参与 T1–T5 评分。
 

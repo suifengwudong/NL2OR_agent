@@ -2330,6 +2330,83 @@
       "nonbinding_blocks": [
         "link_assignment_to_open"
       ]
+    },
+    {
+      "id": "k_coverage_backup",
+      "name": "k-覆盖 / backup coverage",
+      "family": "k_coverage",
+      "scale": "s",
+      "tiers": [
+        "ir",
+        "solver",
+        "tightness"
+      ],
+      "problem": "有 2 个需求点和 3 个候选设施，每个设施都能覆盖两个需求点。要求每个需求点至少被 2 个已开设设施覆盖；每个设施开设成本为 1。求最小开设成本。",
+      "input_ir": {
+        "problem_families": [
+          {
+            "id": "k_coverage"
+          }
+        ],
+        "entities": {
+          "I": {
+            "size": 2
+          },
+          "J": {
+            "size": 3,
+            "ids": [
+              "A",
+              "B",
+              "C"
+            ]
+          }
+        },
+        "parameters": {
+          "coverage_matrix": [
+            [
+              1,
+              1,
+              1
+            ],
+            [
+              1,
+              1,
+              1
+            ]
+          ],
+          "coverage_requirement": 2,
+          "fixed_cost": [
+            1,
+            1,
+            1
+          ]
+        },
+        "constraint_blocks": [
+          {
+            "block_id": "cover_each_demand_k_times",
+            "parameters": {}
+          }
+        ],
+        "objective": {
+          "block_id": "facility_opening_cost_objective",
+          "sense": "minimize"
+        }
+      },
+      "expected": {
+        "valid": true,
+        "families": [
+          "k_coverage"
+        ],
+        "block_ids": [
+          "cover_each_demand_k_times"
+        ],
+        "objective_block": "facility_opening_cost_objective"
+      },
+      "solver_objective": 2.0,
+      "tight_blocks": [
+        "cover_each_demand_k_times"
+      ],
+      "nonbinding_blocks": []
     }
   ]
 }

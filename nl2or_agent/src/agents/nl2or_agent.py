@@ -291,20 +291,29 @@ def _patch_hamlet_code_parsing() -> None:
     setattr(hamlet_agents, _PATCHED_ATTR, True)
 
 
-def apply_agent_mode(agent: CodeAgent, mode: str) -> None:
+def apply_agent_mode(agent: CodeAgent, mode: str, session_context: str = "") -> None:
     """Switch *agent* to *mode* (``interactive`` or ``automatic``).
 
     Only the workflow section of the system prompt changes.  HAMLET re-reads
     ``prompt_templates["system_prompt"]`` at the start of every ``run()``, so the
-    accumulated conversation memory survives the switch.  A turn in the mode the
-    agent already carries skips the rebuild.
+    accumulated conversation memory survives the switch.  ``session_context``
+    carries the existing baseline/solve ids when a saved session is resumed; it
+    is appended after the static prompt so the agent does not ask for data it
+    already has.
     """
-    if getattr(agent, "_nl2or_mode", None) == mode:
+    context = session_context.strip()
+    if (
+        getattr(agent, "_nl2or_mode", None) == mode
+        and getattr(agent, "_nl2or_session_context", "") == context
+    ):
         return
     system_prompt = load_system_prompt(mode)
     if system_prompt:
+        if context:
+            system_prompt += "\n\n---\n\n" + context
         agent.prompt_templates["system_prompt"] = system_prompt
     setattr(agent, "_nl2or_mode", mode)
+    setattr(agent, "_nl2or_session_context", context)
 
 
 def _reasoning_kwargs() -> dict:

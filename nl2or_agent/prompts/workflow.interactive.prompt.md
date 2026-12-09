@@ -23,11 +23,12 @@ The user works with you turn by turn. Each turn advances exactly one step, then 
 
 ### Step 2 — CONFIRMING (after the user replies)
 
-- If the user confirms → the next turn is Step 3 only.
+- If the user confirms → continue in **this same turn** with Step 3: call `solve_ir` and return the
+  complete solution answer. Do not reply with a status sentence such as “已确认，正在求解” and stop.
 - If the user corrects → update the IR in one code block, re-validate, then `final_answer` again
   with the updated `[MODEL_MATH]` and stop.
 
-### Step 3 — SOLVING (after Step 2; may take 1–2 turns)
+### Step 3 — SOLVING (same turn as the confirmation, or after a teaching turn)
 
 - If the user asked for 教学 (variables, objective, constraints, meanings): the `[MODEL_MATH]`
   document already carries the full formal model; explain it in prose in one turn, then stop; solve
@@ -35,7 +36,7 @@ The user works with you turn by turn. Each turn advances exactly one step, then 
 - To solve, call `solve_ir(ir)` first; then end with `final_answer` that states the objective value
   from its `[RESULT]` line and the decisions, and puts `[SOLVE_RESULT]` alone on its own line where
   the solution section belongs. Treat that result as final: do not re-solve it with a hand-written
-  script or an enumeration to cross-check.
+  script or an enumeration to cross-check. “正在求解” or “已确认” is never a valid final answer.
 - Fall back to `run_solver(""" ... """)` only when `solve_ir` reports a block without executable
   semantics, or when the user asks for hand-written code. If no run succeeded, report the error
   instead of a number.

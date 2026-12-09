@@ -230,7 +230,7 @@ uv run python main.py --mode web # NiceGUI 界面
 
 ## 2026-12-09 扩展：两条 what-if 路径、validation、HITL 与模型组合
 
-完整图与可渲染 SVG/PNG 见 `report/flowcharts.md` 与 `report/figures/`。两条路径按“谁生成 what-if 模型”区分：
+完整图见本文下方。两条路径按“谁生成 what-if 模型”区分：
 
 ```mermaid
 flowchart LR
@@ -289,4 +289,4 @@ flowchart LR
 
 ### 上下文证据
 
-`issues/2026-12-09-what-if/context-audit.md` 说明 LLM 不是硬编码读取 OR 模型，而是用 `search_model_library` / `describe_model` 自然检索。运行时证据在 `.scratch/latency_probe.json`（2026-11-13），历史硬编码对照在 `nl2or_agent/.scratch/bench_t3.txt`（2026-10-26）；审计输出在 `report/context_audit.md`。
+`issues/2026-12-09-what-if/context-audit.md` 说明 LLM 不是硬编码读取 OR 模型，而是用 `search_model_library` / `describe_model` 自然检索。运行时证据在 `.scratch/latency_probe.json`（2026-11-13），历史硬编码对照在 `nl2or_agent/.scratch/bench_t3.txt`（2026-10-26）；审计输出在 `issues/2026-12-09-what-if/context-audit.md`。

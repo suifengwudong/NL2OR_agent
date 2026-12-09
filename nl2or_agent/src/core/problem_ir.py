@@ -37,6 +37,7 @@ READABLE_DATA_KEYS: frozenset[str] = frozenset(
         "opening_budget",
         "availability",
         "facility_distance",
+        "coverage_requirement",
     }
 )
 

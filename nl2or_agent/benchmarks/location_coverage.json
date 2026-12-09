@@ -1,0 +1,126 @@
+{
+  "schema_version": 2,
+  "items": [
+    {
+      "id": "set_covering",
+      "name": "集合覆盖 LSCP",
+      "level": "template",
+      "models": ["set_covering"]
+    },
+    {
+      "id": "budgeted_set_covering",
+      "name": "预算集合覆盖",
+      "level": "template",
+      "models": ["set_covering_budget"]
+    },
+    {
+      "id": "maximum_covering",
+      "name": "最大覆盖 MCLP",
+      "level": "template",
+      "models": ["maximum_covering", "maximum_covering_budget", "capacitated_maximum_covering"]
+    },
+    {
+      "id": "p_center",
+      "name": "P-Center",
+      "level": "template",
+      "models": ["p_center", "capacitated_p_center"]
+    },
+    {
+      "id": "p_median",
+      "name": "P-Median",
+      "level": "template",
+      "models": ["p_median", "capacitated_p_median", "p_median_service_limit", "p_median_availability"]
+    },
+    {
+      "id": "uflp",
+      "name": "无容量设施选址 UFLP",
+      "level": "template",
+      "models": ["facility_location"]
+    },
+    {
+      "id": "cflp",
+      "name": "有容量设施选址 CFLP",
+      "level": "template",
+      "models": ["capacitated_facility_location"]
+    },
+    {
+      "id": "p_dispersion",
+      "name": "P-Dispersion",
+      "level": "template",
+      "models": ["p_dispersion"]
+    },
+    {
+      "id": "budgeted_facility_location",
+      "name": "预算设施选址",
+      "level": "template",
+      "models": ["budgeted_facility_location"]
+    },
+    {
+      "id": "k_coverage",
+      "name": "k-覆盖 / backup coverage",
+      "level": "template",
+      "models": ["k_coverage"]
+    },
+    {
+      "id": "forced_open_closed",
+      "name": "强制开设/关闭",
+      "level": "component",
+      "blocks": ["force_facility_open", "force_facility_closed"]
+    },
+    {
+      "id": "uflp_distance_limit",
+      "name": "UFLP + 分配距离上限",
+      "level": "composable",
+      "base_model": "facility_location",
+      "blocks": ["assignment_distance_limit"]
+    },
+    {
+      "id": "dynamic_location",
+      "name": "多周期 / 动态选址",
+      "level": "unsupported",
+      "reason": "没有时间索引、开闭状态转移与跨期预算/容量块"
+    },
+    {
+      "id": "stochastic_robust",
+      "name": "随机 / 鲁棒选址",
+      "level": "unsupported",
+      "reason": "没有情景概率、两阶段变量或鲁棒对等约束"
+    },
+    {
+      "id": "hub_location",
+      "name": "Hub location",
+      "level": "unsupported",
+      "reason": "没有 hub 分配、流量守恒与枢纽容量块"
+    },
+    {
+      "id": "location_routing",
+      "name": "Location-Routing",
+      "level": "unsupported",
+      "reason": "没有路径、车辆流与仓库-路径联动块"
+    },
+    {
+      "id": "competitive_obnoxious",
+      "name": "竞争 / 厌恶设施选址",
+      "level": "unsupported",
+      "reason": "没有市场份额、距离最大化或邻避约束块"
+    },
+    {
+      "id": "continuous_location",
+      "name": "连续平面选址",
+      "level": "unsupported",
+      "reason": "当前所有模型都是离散候选点 I/J，没有连续坐标决策变量"
+    },
+    {
+      "id": "facility_sizing",
+      "name": "多容量等级 / 设施 sizing",
+      "level": "unsupported",
+      "reason": "没有容量档位与开设-档位联动变量"
+    },
+    {
+      "id": "multi_objective",
+      "name": "多目标选址",
+      "level": "unsupported",
+      "reason": "当前 objective 是单目标块；没有 Pareto/加权多目标接口"
+    }
+  ]
+}

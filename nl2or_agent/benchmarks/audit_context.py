@@ -2,7 +2,7 @@
 
 Usage:
     uv run python benchmarks/audit_context.py
-    uv run python benchmarks/audit_context.py --write ../report/context_audit.md
+    uv run python benchmarks/audit_context.py
 """
 
 from __future__ import annotations
