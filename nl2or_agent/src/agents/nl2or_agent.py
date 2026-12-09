@@ -30,13 +30,16 @@ from hamlet.core.local_python_executor import CodeOutput, LocalPythonExecutor
 
 from core.prompt_loader import load_system_prompt
 from tools import (
+    ComposeModelTool,
     CreateModelPatchTool,
     DescribeModelTool,
     ModelMathTool,
+    ReviewProposalTool,
     RunSolverTool,
     SearchModelLibraryTool,
     SolveIrTool,
     ValidateProblemIrTool,
+    WhatIfTool,
 )
 
 # Use markdown code fences instead of HAMLET's default ``<code>`` XML tags.
@@ -369,6 +372,9 @@ def build_nl2or_agent(
         ModelMathTool(),
         RunSolverTool(workspace_dir=workspace_dir),
         SolveIrTool(workspace_dir=workspace_dir),
+        WhatIfTool(workspace_dir=workspace_dir),
+        ReviewProposalTool(workspace_dir=workspace_dir),
+        ComposeModelTool(workspace_dir=workspace_dir),
     ]
 
     system_prompt = load_system_prompt(mode)

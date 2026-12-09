@@ -8,10 +8,15 @@
 
 当前没有未完成条目。
 
+## 工作笔记
+
+- [2026-12-09 What-if / Validation / Model Library](2026-12-09-what-if/README.md)：两条 what-if 路径、validation 分层、模型库丰富性与上下文审计；约定已收敛到 `docs/AGENT.md` 与 `docs/flowchart.md`。
+
 ## 已完成归档
 
 | 主题 | 内容 | 结果 |
 |------|------|------|
+| 两条 what-if 路径 + validation + HITL | 正向 software pattern（数据 patch / 结构 model）、反向 LLM 生成模型（`data_only`/`structural` proposal → 批准后 apply）、L0–L4 校验；原 patch/solve 接口保留，goal search 删除 | 已完成 |
 | 模型 artifact 架构 | 模型/求解结果从单一 `model.json`/`solve_result.json` 升级为扁平会话 artifact：`model_*` / `patch_*`（base + overrides）/ `solve_*` / `state.json`，指纹 + artifact_id 关联，`create_model_patch` 与 `solve_ir` 职责分离，回答引用内联 `conversation.jsonl`；旧会话只读兼容 | 已完成 |
 | 上下文与校验收紧 | 模型库退出系统提示词，改 `search_model_library` / `describe_model` 两阶段检索；`validate_problem_ir` 报告只留结论；未消费参数升级为错误（UFLP 基准用例同步修）；答复改运行时占位符 `[MODEL_MATH]` / `[SOLVE_RESULT]`；hamlet 提示词 print 静音、agent 按实际模式构造、LiteLLM 本地价格表。约定见 `docs/AGENT.md` | 已完成 |
 | 奥卡姆剃刀 | 工具 7→4（删 `query_model_library`、`list_block_catalog`、`ir_to_script`）；IR 删 `report` 规格面与 4 个死字段；`schema/` 并入 `ir_normalize`；删 `solve_references.py`、`examples/`、`keywords`；`Session.save_model` 移除 | 已完成 |

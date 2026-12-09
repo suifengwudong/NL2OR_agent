@@ -391,7 +391,7 @@
     {
       "id": "capacitated_facility_location",
       "name": "有容量设施选址",
-      "description": "容量限制下的仓库选址（CFLP）：固定开设成本加按需求量计的服务成本，需求单一来源分配到设施且不超过设施容量",
+      "description": "容量限制下的仓库选址问题（CFLP）：固定开设成本加按需求量计的服务成本，需求单一来源分配到设施且不超过设施容量",
       "class": "location_problem",
       "inherits": "location_problem",
       "blocks": [

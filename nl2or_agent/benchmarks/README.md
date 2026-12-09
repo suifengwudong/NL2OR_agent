@@ -46,7 +46,7 @@
 
 ## 可执行语义（单一实现）
 
-`core/block_model.py` 是块的**可执行语义**：输入归一化后的 IR，输出 PuLP 模型。
+`src/core/block_model.py` 是块的**可执行语义**：输入归一化后的 IR，输出 PuLP 模型。
 
 ```python
 solve_ir(ir)                  # 求解
@@ -58,6 +58,22 @@ analyze_tightness(ir)         # 逐个去掉约束块，判断是否改变最优
 导入器（算真值）、参考脚本、紧约束分析、T2 的变体对照全部走这一份实现，因此块的语义只有一处定义。建造的模型由 `constraint_blocks` + `objective` 决定，与生成代码的写法无关。
 
 `tests/test_benchmark.py::test_every_catalog_block_has_executable_semantics` 保证目录里的每个块都有对应实现。
+
+## 配套审计脚本（不是评测层）
+
+| 脚本 | 作用 |
+|---|---|
+| `benchmarks/audit_context.py` | 统计系统提示词长度、库规模、提示词中出现的模型/块 id，输出检索探针；证据写入 `report/context_audit.md` |
+| `benchmarks/library_audit.py` | 审计模型库引用、可执行语义、元数据，并普查组合空间（模板 + 一块增量 + 目标替换）；输出 `report/library_richness.md` |
+
+这两个脚本用于回答“模型库是否进入提示词”“库的丰富性如何度量”，不参与 T1–T5 评分。
+
+两条 what-if 路径、validation 与组合的回归在：
+
+```bash
+uv run pytest tests/test_what_if_plan.py tests/test_validation.py -q
+```
+
 
 ## 用例集
 

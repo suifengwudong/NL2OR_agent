@@ -18,6 +18,7 @@ from typing import Any
 from core.answer_manifest import latest_answer_manifest
 from core.ir_catalog import load_block_catalog, load_model_bank
 from core.model_document import render_model_document
+from core.proposals import ProposalStore
 from utils.artifact_store import ArtifactNotFound, ArtifactStore, ModelArtifact, SolveArtifact
 from utils.session import Session
 
@@ -140,8 +141,8 @@ def render_model_view(
             "baseline（当前基准）"
             if is_baseline
             else {
-                "parameter_patch": "参数补丁",
-                "scenario": "情景模型",
+                "parameter_patch": "数据情景（参数）",
+                "scenario": "模型修改（结构）",
                 "legacy": "旧版模型",
             }.get(artifact.kind, artifact.kind)
         )
@@ -352,8 +353,8 @@ def render_model_summary(store: ArtifactStore, *, selected_id: str | None = None
             "当前基准"
             if model.artifact_id == baseline_id
             else {
-                "parameter_patch": "参数补丁",
-                "scenario": "情景模型",
+                "parameter_patch": "数据情景（参数）",
+                "scenario": "模型修改（结构）",
                 "legacy": "旧版模型",
             }.get(model.kind, model.kind)
         )
@@ -389,6 +390,22 @@ def render_model_summary(store: ArtifactStore, *, selected_id: str | None = None
             lines.append(
                 f"| `{solve.artifact_id}`（{solve.name}） | {solve.status} | "
                 f"{objective} | {solve.saved_at} |"
+            )
+    proposals = ProposalStore(store.workspace).list()
+    if proposals:
+        lines.extend(
+            [
+                "",
+                "**待审方案**（HITL：批准后才执行）",
+                "",
+                "| 方案 | 类型 | 状态 | 摘要 |",
+                "|------|------|------|------|",
+            ]
+        )
+        for proposal in proposals[-8:]:
+            lines.append(
+                f"| `{proposal.proposal_id}` | {proposal.kind} | {proposal.status} | "
+                f"{proposal.summary} |"
             )
     return "\n".join(lines)
 

@@ -11,7 +11,7 @@ import pytest
 from benchmarks.run_benchmark import _load_cases, _normalized_ir
 from core.block_model import solve_ir
 from core.ir_validate import validate_problem_ir
-from core.what_if import supported_models
+from core.model_library import supported_models
 
 NEW_MODELS = (
     "p_median_service_limit",

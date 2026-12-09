@@ -1,0 +1,276 @@
+{
+  "schema_version": 2,
+  "blocks": [
+    {
+      "id": "weighted_service_distance_objective",
+      "name": "加权服务距离目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "weighted_distance",
+        "minimize_weighted_distance",
+        "service_distance",
+        "p_median_objective"
+      ],
+      "typical_models": [
+        "p_median",
+        "p_median_service_limit",
+        "p_median_availability"
+      ],
+      "description": "最小化需求加权总服务距离",
+      "math": "\\min \\sum_{i \\in I}\\sum_{j \\in J} h_i d_{ij} x_{ij}",
+      "parameters": [
+        {
+          "name": "demand",
+          "type": "dict",
+          "required": false
+        },
+        {
+          "name": "distance",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(demand.get(i, 1) * distance[i, j] * x[i, j] for i in demand_points for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "facility_opening_cost_objective",
+      "name": "设施开设成本目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "opening_cost",
+        "facility_cost",
+        "set_covering_objective",
+        "minimize_facility_cost"
+      ],
+      "typical_models": [
+        "set_covering"
+      ],
+      "description": "最小化设施固定开设成本；若所有 f_j 相同，则等价于最小化设施数量",
+      "math": "\\min \\sum_{j \\in J} f_j y_j",
+      "parameters": [
+        {
+          "name": "fixed_cost",
+          "type": "dict",
+          "required": false
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(fixed_cost.get(j, 1) * y[j] for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "fixed_plus_service_cost_objective",
+      "name": "固定成本加服务成本目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "fixed_plus_service",
+        "facility_location_objective",
+        "uflp_objective"
+      ],
+      "typical_models": [
+        "facility_location",
+        "budgeted_facility_location"
+      ],
+      "description": "最小化设施固定开设成本与需求服务成本之和",
+      "math": "\\min \\sum_{j \\in J} f_j y_j + \\sum_{i \\in I}\\sum_{j \\in J} c_{ij} x_{ij}",
+      "parameters": [
+        {
+          "name": "fixed_cost",
+          "type": "dict",
+          "required": true
+        },
+        {
+          "name": "service_cost",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(fixed_cost[j] * y[j] for j in facilities) + gp.quicksum(service_cost[i, j] * x[i, j] for i in demand_points for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "fixed_plus_unit_service_cost_objective",
+      "name": "固定成本加单位服务成本目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "fixed_plus_unit_service",
+        "cflp_objective",
+        "fixed_charge_objective"
+      ],
+      "typical_models": [
+        "capacitated_facility_location"
+      ],
+      "description": "最小化设施固定开设成本与按需求量计的单位服务成本之和",
+      "math": "\\min \\sum_{j \\in J} f_j y_j + \\sum_{i \\in I}\\sum_{j \\in J} d_i c_{ij} x_{ij}",
+      "parameters": [
+        {
+          "name": "fixed_cost",
+          "type": "dict",
+          "required": true
+        },
+        {
+          "name": "unit_service_cost",
+          "type": "dict",
+          "required": true
+        },
+        {
+          "name": "demand",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(fixed_cost[j] * y[j] for j in facilities) + gp.quicksum(demand[i] * unit_service_cost[i, j] * x[i, j] for i in demand_points for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "covered_demand_objective",
+      "name": "最大化覆盖需求目标",
+      "category": "objective",
+      "sense": "maximize",
+      "aliases": [
+        "max_covered_demand",
+        "maximum_covering_objective",
+        "covered_demand"
+      ],
+      "typical_models": [
+        "maximum_covering",
+        "maximum_covering_budget",
+        "capacitated_maximum_covering"
+      ],
+      "description": "最大化被覆盖需求点的需求量或权重之和",
+      "math": "\\max \\sum_{i \\in I} h_i z_i",
+      "parameters": [
+        {
+          "name": "demand",
+          "type": "dict",
+          "required": false
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(demand.get(i, 1) * z[i] for i in demand_points), GRB.MAXIMIZE)",
+      "requires_one_of_blocks": [
+        "demand_coverage_activation",
+        "assignment_coverage_activation",
+        "cover_each_demand_at_least_once"
+      ]
+    },
+    {
+      "id": "minimize_max_distance_objective",
+      "name": "最小化最大服务距离目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "p_center_objective",
+        "minimize_max_distance",
+        "minimax_distance"
+      ],
+      "typical_models": [
+        "p_center",
+        "capacitated_p_center"
+      ],
+      "description": "最小化所有需求点到其服务设施距离中的最大值",
+      "math": "\\min w",
+      "parameters": [],
+      "template_snippet": "m.setObjective(w, GRB.MINIMIZE)",
+      "requires_blocks": [
+        "max_service_distance_bound"
+      ]
+    },
+    {
+      "id": "total_value_objective",
+      "name": "最大化选取价值目标",
+      "category": "objective",
+      "sense": "maximize",
+      "aliases": [
+        "knapsack_objective",
+        "maximize_value",
+        "maximize_total_value",
+        "total_value"
+      ],
+      "typical_models": [
+        "knapsack"
+      ],
+      "description": "最大化所选物品的价值之和",
+      "math": "\\max \\sum_{i \\in I} v_i x_i",
+      "parameters": [
+        {
+          "name": "value",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(value[i] * x[i] for i in items), GRB.MAXIMIZE)",
+      "requires_blocks": [
+        "knapsack_capacity"
+      ]
+    },
+    {
+      "id": "total_service_distance_objective",
+      "name": "总服务距离目标（不加权）",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "total_distance",
+        "minimize_total_distance",
+        "sum_distance_objective"
+      ],
+      "typical_models": [
+        "capacitated_p_median"
+      ],
+      "description": "最小化分配边上的服务距离之和，不使用需求权重；与加权服务距离目标不同",
+      "math": "\\min \\sum_{i \\in I}\\sum_{j \\in J} d_{ij} x_{ij}",
+      "parameters": [
+        {
+          "name": "distance",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(distance[i, j] * x[i, j] for i in demand_points for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "service_cost_objective",
+      "name": "服务成本目标",
+      "category": "objective",
+      "sense": "minimize",
+      "aliases": [
+        "minimize_service_cost",
+        "service_cost",
+        "assignment_cost_objective"
+      ],
+      "typical_models": [
+        "budgeted_facility_location"
+      ],
+      "description": "最小化需求分配到设施的服务成本之和，不含设施固定成本",
+      "math": "\\min \\sum_{i \\in I}\\sum_{j \\in J} c_{ij} x_{ij}",
+      "parameters": [
+        {
+          "name": "service_cost",
+          "type": "dict",
+          "required": true
+        }
+      ],
+      "template_snippet": "m.setObjective(gp.quicksum(service_cost[i, j] * x[i, j] for i in demand_points for j in facilities), GRB.MINIMIZE)"
+    },
+    {
+      "id": "maximize_min_pairwise_distance_objective",
+      "name": "最大化最小设施间距目标",
+      "category": "objective",
+      "sense": "maximize",
+      "aliases": [
+        "max_min_distance",
+        "p_dispersion_objective",
+        "maximize_min_distance"
+      ],
+      "typical_models": [
+        "p_dispersion"
+      ],
+      "description": "最大化任意两个已开设设施之间的最小距离",
+      "math": "\\max D",
+      "parameters": [],
+      "template_snippet": "m.setObjective(dmin, GRB.MAXIMIZE)",
+      "requires_blocks": [
+        "min_pairwise_distance_bound"
+      ]
+    }
+  ]
+}

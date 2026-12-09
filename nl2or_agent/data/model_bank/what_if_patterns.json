@@ -1,0 +1,113 @@
+{
+  "schema_version": 2,
+  "patterns": [
+    {
+      "id": "p_sweep",
+      "kind": "data",
+      "strategy": "int_window",
+      "requires": {"parameter": "p"},
+      "deltas": [-2, -1, 1, 2],
+      "min": 1,
+      "description": "p-2 / p-1 / p+1 / p+2，截到 [1, |J|]",
+      "direction": "nonincreasing",
+      "direction_by_objective": {
+        "covered_demand_objective": "nondecreasing"
+      }
+    },
+    {
+      "id": "capacity_scale",
+      "kind": "data",
+      "strategy": "scale_list",
+      "requires": {"parameter": "facility_capacity"},
+      "factors": [0.8, 0.9, 1.1, 1.2],
+      "description": "设施容量 ×0.8 / 0.9 / 1.1 / 1.2",
+      "direction": "nonincreasing"
+    },
+    {
+      "id": "budget_scale",
+      "kind": "data",
+      "strategy": "scale_scalar",
+      "requires": {"parameter": "opening_budget"},
+      "factors": [0.8, 0.9, 1.1, 1.2],
+      "description": "开设预算 ×0.8 / 0.9 / 1.1 / 1.2",
+      "direction": "nonincreasing",
+      "direction_by_objective": {
+        "covered_demand_objective": "nondecreasing"
+      }
+    },
+    {
+      "id": "distance_limit_scale",
+      "kind": "data",
+      "strategy": "scale_scalar",
+      "requires": {"parameter": "service_distance_limit"},
+      "factors": [0.8, 0.9, 1.1, 1.2],
+      "description": "服务距离上限 ×0.8 / 0.9 / 1.1 / 1.2",
+      "direction": "nonincreasing"
+    },
+    {
+      "id": "fixed_cost_scale",
+      "kind": "data",
+      "strategy": "scale_list",
+      "requires": {"parameter": "fixed_cost"},
+      "factors": [0.9, 1.1],
+      "description": "固定成本 ×0.9 / 1.1（仅成本型目标）",
+      "direction": "nondecreasing",
+      "objectives": [
+        "facility_opening_cost_objective",
+        "fixed_plus_service_cost_objective",
+        "fixed_plus_unit_service_cost_objective"
+      ]
+    },
+    {
+      "id": "scalar_capacity_scale",
+      "kind": "data",
+      "strategy": "scale_scalar",
+      "requires": {"parameter": "capacity"},
+      "factors": [0.8, 0.9, 1.1, 1.2],
+      "description": "背包容量 ×0.8 / 0.9 / 1.1 / 1.2",
+      "direction": "nondecreasing"
+    },
+    {
+      "id": "demand_scale",
+      "kind": "data",
+      "strategy": "scale_list",
+      "requires": {"parameter": "demand"},
+      "factors": [0.9, 1.1],
+      "description": "需求 ×0.9 / 1.1",
+      "direction": "nondecreasing"
+    },
+    {
+      "id": "add_capacity_block",
+      "kind": "structural",
+      "strategy": "add_block",
+      "requires": {
+        "parameters": ["facility_capacity", "demand"],
+        "absent_blocks": ["facility_capacity"]
+      },
+      "block_id": "facility_capacity",
+      "description": "软件组合：加入设施容量约束块（模型修改）"
+    },
+    {
+      "id": "add_budget_block",
+      "kind": "structural",
+      "strategy": "add_block",
+      "requires": {
+        "parameters": ["fixed_cost", "opening_budget"],
+        "absent_blocks": ["opening_budget"]
+      },
+      "block_id": "opening_budget",
+      "description": "软件组合：加入开设预算约束块（模型修改）"
+    },
+    {
+      "id": "add_distance_limit_block",
+      "kind": "structural",
+      "strategy": "add_block",
+      "requires": {
+        "parameters": ["distance", "service_distance_limit"],
+        "absent_blocks": ["assignment_distance_limit"]
+      },
+      "block_id": "assignment_distance_limit",
+      "description": "软件组合：加入分配距离上限块（模型修改）"
+    }
+  ]
+}

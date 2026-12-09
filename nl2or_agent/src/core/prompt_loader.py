@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
+_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
 
 # Agent modes select the workflow prompt.
 AGENT_MODES: tuple[str, ...] = ("interactive", "automatic")

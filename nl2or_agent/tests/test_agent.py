@@ -18,8 +18,8 @@ from hamlet.core import CodeAgent
 
 # 提示词预算：what-if 协议收敛后 interactive 约 15.7k 字符、automatic 约 15.6k，
 # 留少量余量；超过预算说明又有规则被重复写进提示词。
-_INTERACTIVE_PROMPT_BUDGET = 15_850
-_AUTOMATIC_PROMPT_BUDGET = 15_700
+_INTERACTIVE_PROMPT_BUDGET = 19_800
+_AUTOMATIC_PROMPT_BUDGET = 19_400
 
 
 def _what_if_section(prompt: str) -> str:
@@ -146,9 +146,8 @@ class TestLoadSystemPrompt:
             assert "once per override set" not in prompt
             assert "tabulate the `[RESULT]` values yourself" not in prompt
             assert "Use that only for throwaway comparisons" not in prompt
-            assert "what_if" not in prompt
-            assert "Appendix: what_if" not in prompt
             assert "what_if manual" not in prompt
+            assert "Appendix: what_if" not in prompt
             assert "what-if manual" not in prompt.lower()
 
     def test_interactive_what_if_turn_rules(self):
@@ -171,7 +170,7 @@ class TestLoadSystemPrompt:
 
         assert len(interactive) <= _INTERACTIVE_PROMPT_BUDGET
         assert len(automatic) <= _AUTOMATIC_PROMPT_BUDGET
-        assert 700 <= len(_what_if_section(interactive)) <= 1000
+        assert 2700 <= len(_what_if_section(interactive)) <= 3000
 
 
 # ---------------------------------------------------------------------------
@@ -279,16 +278,19 @@ class TestBuildNl2orAgent:
     def test_tools_loaded(self):
         agent = build_nl2or_agent(verbosity_level=0)
         tool_names = [t.name for t in agent.tools.values()]
-        # 七个项目工具（检索、描述、校验、补丁、文档、执行、求解）+ final_answer
+        # 十个项目工具（检索、描述、校验、补丁、文档、执行、求解、what-if、审批、组合）+ final_answer
         assert sorted(tool_names) == [
+            "compose_model",
             "create_model_patch",
             "describe_model",
             "final_answer",
             "model_math",
+            "review_proposal",
             "run_solver",
             "search_model_library",
             "solve_ir",
             "validate_problem_ir",
+            "what_if",
         ]
 
     def test_executor_rejects_project_imports(self):

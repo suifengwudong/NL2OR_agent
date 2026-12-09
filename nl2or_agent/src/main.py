@@ -3,11 +3,11 @@
 Interfaces
 ----------
 CLI (default)
-    uv run python main.py
-    uv run python main.py --mode cli
+    uv run python src/main.py
+    uv run python src/main.py --mode cli
 
 Web (NiceGUI)
-    uv run python main.py --mode web
+    uv run python src/main.py --mode web
 
 Agent modes
 -----------

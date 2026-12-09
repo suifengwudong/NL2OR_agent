@@ -216,7 +216,7 @@ class TestOverrides:
 
     def test_readable_keys_match_what_the_block_model_reads(self):
         """防止可覆盖键与 block_model 实际读取的键漂移（双向）。"""
-        source = (_BASE / "core" / "block_model.py").read_text(encoding="utf-8")
+        source = (_BASE / "src" / "core" / "block_model.py").read_text(encoding="utf-8")
         used = set(re.findall(r'(?:data\.get|list_value|matrix|indices)\("([a-z_]+)"', source))
 
         assert used == set(READABLE_DATA_KEYS)

@@ -148,3 +148,25 @@
 
 1. what-if analysis 与中间表示的版本管理，effective revise，模块化
 2. 修改 flowchart.md 加入中间表示
+
+### TODOs 2026/12/03
+
+1. 正向的 what-if（自己提前做好一些固定的 what-if 分析）和反向的 what-if（大模型自己决定如何改变约束和目标函数与数据）；
+   1. 正向的接口要保留，都是有用的
+2. validation 要做
+3. human in the loop
+4. 利用模型库产生新的模型，model 的可能性
+   1. lib 本身蕴含的丰富性
+   2. lib 的丰富（维护层次）和模型的丰富（建模层次）
+5. 流程图，lib 的作用，画图
+
+### 2026/12/09 落地情况
+
+1. **正向 what-if（software→model→LLM）**：`what_if(plan_forward/run_forward)` 按固定 pattern 组合情景；数据 pattern 产出 patch，结构 pattern 产出 model。原 `create_model_patch` + `solve_ir` 接口与 benchmark T5 保留。见 `issues/2026-12-09-what-if/what-if.md`。
+2. **反向 what-if（LLM→model→LLM）**：`compose_model` 接收 LLM 的语义变更提案（`data_only`/`structural`），先校验并生成 pending proposal，批准后才落盘/求解；结构变化才叫模型修改。原 goal search 已删除。
+3. **Validation**：L0 库审计、L1 IR、L2 情景（数据补丁 vs 结构模型）、L3 解（重算目标/逐条约束/变量域）、L4 答复；`solve_ir` 直接接入。见 `issues/2026-12-09-what-if/validation.md`。
+4. **HITL**：`proposal_*` 方案层 + `review_proposal`；未批准的 `run_forward` / `compose_model(apply=True)` 直接拒绝。见 `issues/2026-12-09-what-if/what-if.md` 第 4 节。
+5. **模型库产生新模型**：`compose_model` 组合块/目标；`library_audit` 普查出 19 模板 / 26 块 / 162 个可执行组合候选；模板晋升仍走人工 proposal。见 `issues/2026-12-09-what-if/model-library.md`。
+6. **流程图**：`report/flowcharts.md` + `report/figures/*.mmd|svg|png`（系统架构、库的两层丰富、两条 what-if 路径、validation/HITL、上下文检索）。
+7. **上下文检查**：LLM 通过 `search_model_library` / `describe_model` 自然检索，不硬编码模型库；日志证据与历史对照见 `issues/2026-12-09-what-if/context-audit.md`，审计输出见 `report/context_audit.md`。
+8. **代码布局**：主体代码收进 `nl2or_agent/src/`（agents/core/tools/utils/web/main.py），`benchmarks/`、`tests/`、`data/`、`prompts/` 保持在项目根；pytest 通过 `pythonpath = ["src"]` 找到包。

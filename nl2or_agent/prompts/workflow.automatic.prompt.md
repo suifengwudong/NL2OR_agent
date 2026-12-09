@@ -24,7 +24,13 @@ exactly one `final_answer`.
   semantics, or when the user explicitly asks for hand-written code. Then a failed run does not end the
   step: fix the script from its stderr and call `run_solver` again in the same turn.
 - If the request includes what-if scenarios (parameter or structural), follow the What-if protocol
-  above and finish them in this same turn.
+  above and finish them in this same turn. Use the low-level `create_model_patch` + `solve_ir` path for
+  explicitly requested data scenarios. The `what_if(action="plan_forward")` tool creates a proposal;
+  automatic mode uses the end-to-end policy, so you may immediately call `run_forward` in the same turn.
+- For an LLM-authored what-if model (the reverse path), `compose_model` creates a proposal. Use
+  `change_type="data_only"` for a patch (data only, not a model modification) and
+  `change_type="structural"` when constraints or the objective change. The end-to-end policy allows
+  `apply=True` in the same turn. Never promote it to the library in this turn; that needs review.
 - Never report a solution you have not obtained from `solve_ir` or `run_solver`.
 
 ### Step 3 — FINAL ANSWER

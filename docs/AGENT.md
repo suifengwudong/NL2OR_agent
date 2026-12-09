@@ -2,13 +2,15 @@
 
 本文是 agent 与维护者共同遵守的绑定约定。`docs/DESIGN.md` 与 `docs/flowchart.md` 是设计参考（DESIGN.md 由 AI 生成，不保证正确）；与本文冲突时以本文为准。改动触及下列任一条约定时，同步更新本文与对应测试。
 
+代码布局：主体代码在 `nl2or_agent/src/`（`agents/`、`core/`、`tools/`、`utils/`、`web/`、`main.py`），`benchmarks/`、`tests/`、`data/`、`prompts/` 保持在项目根；pytest 通过 `pythonpath = ["src"]` 找到包。
+
 每条约定附验收方式；约定没有自动验收信号的，列人工判定点。
 
 ---
 
 ## 1. 系统提示词恒定大小：模型库不入提示词
 
-系统提示词只由三部分组成（`core/prompt_loader.py`）：
+系统提示词只由三部分组成（`src/core/prompt_loader.py`）：
 
 1. `system.prompt.md`（模式无关核心）；
 2. `workflow.<mode>.prompt.md`（当前模式工作流）；
@@ -17,7 +19,7 @@
 | 规则 | 说明 |
 |------|------|
 | 模型库静态注入禁止复活 | `models.json` / `constraint_blocks.json` 的条目、块名、LaTeX 公式不得静态拼进提示词；`catalog_markdown` 一类目录渲染函数不得重新出现在提示词路径上 |
-| 检索两阶段 | `search_model_library(keywords)` 给候选索引 → `describe_model(model_id)` 给单个模板的必需骨架。实现归 `core/model_library.py`，工具层只做参数适配 |
+| 检索两阶段 | `search_model_library(keywords)` 给候选索引 → `describe_model(model_id)` 给单个模板的必需骨架。实现归 `src/core/model_library.py`，工具层只做参数适配 |
 | 检索输出上限 | 有关键词：最多 8 个模型 + 10 个积木块；无关键词：返回全部模型（当前 19 个），积木块不展示 |
 | 检索输出不含公式 | 候选索引与模板细节都不带 LaTeX；公式唯一来源是 `model_math` / `render_model_document` |
 | 模板视图只列必需块 | `describe_model` 不列族的可选块，避免无关变体污染判断；额外约束由 agent 用 `search_model_library` 按题面关键词查找 |
@@ -107,9 +109,9 @@ LLM 不抄写数学模型与结果报表；答复中的两段权威文本由运�
 
 改上述任一约定时同步改动的测试与文档：
 
-- `tests/test_agent.py`（提示词内容与静音）、`tests/test_ir_schema.py`（报告契约与 artifact 元数据）、`tests/test_what_if.py`（solve_ir 产物与求解关联）、`tests/test_output_format.py`（占位符/AnswerManifest）、`tests/test_artifact_store.py`（版本、索引、legacy、imports）、`tests/test_problem_ir.py`（指纹归一）、`tests/test_main.py`（模型汇总/选择/历史）、`tests/test_model_library.py`（检索契约）、`tests/test_ir_catalog.py`（无目录渲染函数）；
-- `nl2or_agent/README.md`（目录树、结构图、更新记录）、`issues/README.md`（归档）、本文；
-- `docs/flowchart.md` 的 HAMLET 实现映射段。
+- `tests/test_agent.py`（提示词内容与静音）、`tests/test_ir_schema.py`（报告契约与 artifact 元数据）、`tests/test_what_if.py`（solve_ir 产物与求解关联）、`tests/test_what_if_plan.py`（正向/反向/组合/上下文审计）、`tests/test_validation.py`（L0–L4）、`tests/test_output_format.py`（占位符/AnswerManifest）、`tests/test_artifact_store.py`（版本、索引、legacy、imports）、`tests/test_problem_ir.py`（指纹归一）、`tests/test_main.py`（模型汇总/选择/历史）、`tests/test_model_library.py`（检索契约）、`tests/test_ir_catalog.py`（无目录渲染函数）；
+- `nl2or_agent/README.md`（目录树、结构图、更新记录）、`issues/README.md`（归档）、本文、`issues/2026-12-09-what-if/what-if.md`、`issues/2026-12-09-what-if/validation.md`、`issues/2026-12-09-what-if/model-library.md`、`issues/2026-12-09-what-if/context-audit.md`；
+- `docs/flowchart.md` 与 `report/flowcharts.md` 的 HAMLET 实现映射段。
 
 ## 9. 模型 Artifact 与回答引用
 
@@ -129,7 +131,9 @@ LLM 不抄写数学模型与结果报表；答复中的两段权威文本由运�
 
 ## 10. What-if 情景
 
-What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，也不是批量求解器。一个情景由「基准模型 → 参数补丁/结构模型 → solve artifact」组成。
+What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，也不是批量求解器。一个情景由「基准模型 → 数据补丁/结构模型 → solve artifact」组成。
+
+> 术语：本节旧称的“参数补丁/参数情景”均指**数据补丁**，只改参数/数据，不改模型骨架；只有结构情景（块/目标变化）才是模型修改。
 
 | 规则 | 说明 |
 |------|------|
@@ -139,7 +143,7 @@ What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，�
 | 情景差异 | 参数补丁与结构情景的 solve text 都带 `**情景差异（相对基准）**`：目标值 delta/百分比与 `y` / `x1` / `z` / `x2` 变化；只在基准 solve 同指纹且为 `Optimal` 时生成；结构情景以 baseline 为基准，基准缺失、同指纹或同一 artifact 时跳过 |
 | 可比性 | 目标块或 sense 不同时不与基准相减；不可行情景不给目标值，差异段只写状态；不编造原因 |
 | 版本 | 只比较同一 baseline 版本；参数情景引用 `[SOLVE_RESULT:name]` 即可，不要求 `[MODEL_MATH:name]`；结构情景两者都用 |
-| 提示词 | 只保留一个 What-if 协议（约 973 字符），交互系统提示词约 15.7k 字符；不恢复 `what_if_manual.json` 或静态 what-if 附录 |
+| 提示词 | 只保留一个 What-if 协议（约 973 字符），交互系统提示词约 19.4k 字符；不恢复 `what_if_manual.json` 或静态 what-if 附录 |
 
 补丁创建时扁平化：以补丁为基座时先沿 `base_model_ref` 链回到根完整模型，合并 overrides 后只保存一个指向根的扁平补丁；旧嵌套补丁仍能读取，但新建时不再产生补丁链。结构情景与参数情景共用同一差异渲染，基准缺失或指纹相同时不生成。未校验/异常状态只是模型 artifact 的 `validation_status`，不是主动导入功能的标志——当前没有模型导入入口。
 
@@ -158,3 +162,69 @@ What-if 是单情景 `solve_ir` 之上的工作流，不是新的 IR 字段，�
 - **覆盖是选址的子类**：最大覆盖、集合覆盖、有容量最大覆盖都属于 `location_problem`；不要把它们归为与选址并列的独立大类。
 - **背包是另一类**：决策对象是物品而非设施，约束是容量/重量，不与选址混用。
 - 判断顺序：先问“决策对象是设施还是物品”，再看目标（距离/覆盖/成本/价值）和约束（容量/预算/基数）。
+
+## 12. 两条 What-if 路径与 HITL
+
+这里的“正向/反向”指 **what-if 模型由谁生成**：
+
+- **正向**：software 按固定 pattern 组合 model，LLM 解释（software → model → LLM）；
+- **反向**：LLM 语义生成 model，software 校验/求解，LLM 解释（LLM → model → LLM）。
+
+原语 `create_model_patch` + `solve_ir` 保留。新增两个工具：
+
+### `what_if`（正向，software-authored）
+
+| action | 语义 | 是否写模型 | 是否改基准 |
+|---|---|---|---|
+| `plan_forward` | 从当前参数/块派生固定 pattern 计划，写 pending `proposal_*` | 否 | 否 |
+| `run_forward` | 仅执行已批准的 proposal：数据 pattern → patch，结构 pattern → model → solve | 写 patch/model/solve | 否 |
+| `list_proposals` | 列出方案 | 否 | 否 |
+
+### `compose_model`（反向，LLM-authored）
+
+| 调用 | 语义 | 是否写模型 | 是否改基准 |
+|---|---|---|---|
+| 无 `proposal_id` | LLM 提交结构化变更，校验后写 pending `proposal_*` | 否 | 否 |
+| `proposal_id` + `apply=True` | 仅执行已批准 proposal：`data_only` → patch，`structural` → composed model → solve | 写 patch/model/solve | 否 |
+
+规则：
+
+- **patch 只改数据/参数，不是模型修改**；只有增删约束块或切换目标才叫模型修改。
+- `plan_forward` 只产生计划；`interactive` 的 `stepwise` 策略要求 proposal 为 `approved`，`automatic` 的 `end_to_end` 策略允许同一回合内执行 pending proposal（baseline 变更与库晋升仍不自动）。
+- 正向结构 pattern 先 `compose_ir` + `validate_problem_ir`；反向结构提案同样先校验，不能绕过模型库。
+- 反向 proposal 必须带 `intent` / `rationale` / `expected_effect` / `comparability`，批准前展示变更预览。
+- 人工审批记录在 `proposal_*.json`，与 validation 报告一起构成审计链。
+- artifact 记录 `source.authoring`：正向 `software_pattern`，反向 `llm_semantic`。
+- `promote=True` 只生成 `library_promotion` proposal，不直接写库。
+- 已删除 goal search（目标反解）；它不是本设计的指标。
+
+验收：`tests/test_what_if_plan.py`、`tests/test_validation.py`。
+
+## 13. Validation 分层
+
+| 层 | 实现 | 阻断 |
+|---|---|---|
+| L0 库 | `core/validation.validate_library` + `core/library_audit` | error |
+| L1 IR | `core/ir_validate.validate_problem_ir`（既有） | error |
+| L2 情景 | `core/validation.validate_scenario` | error（数据补丁）/ warning（结构不可比） |
+| L3 解 | `core/validation.verify_solve` | error；复用 `build_model` 重算目标/约束/变量域 |
+| L4 答复 | `core/validation.validate_answer` + `agents/runtime.py` | error |
+
+`solve_ir` 求解后立即跑 L3；error 不生成可引用结果，warning 写入 solve artifact 的 `validation` 并在输出末尾提示。`verify_solve` 不复制公式，必须使用 `build_model`，避免语义漂移。
+
+## 14. 模型库：维护层 vs 建模层
+
+- 模板（`models.json`）是“有名字的常用组合”，不是模型空间边界。
+- `src/core/library_audit.candidate_compositions` 枚举合法的一块增量和目标替换，形成组合空间（当前 162 个规格）。
+- `src/core/model_assembly.compose_ir` 只允许库内块/目标；`compose_model` 先生成 pending proposal，批准后才保存为 `kind="composed"` 会话 artifact；匹配已有模板时更新 `problem_families`。
+- 正向结构 pattern 与反向 LLM 组合都走同一套 `validate_problem_ir`；数据 pattern/数据提案只产生 patch。
+- 晋升模板必须人工审批、补测试/benchmark，不能由 agent 直接写 `models.json`。
+- 指标分开报告：维护层（块、可执行覆盖、元数据、兼容规则、测试）与建模层（模板、合法组合、benchmark 覆盖）。
+
+验收：`tests/test_what_if_plan.py`（组合、候选去重、richness）、`benchmarks/library_audit.py`。
+
+## 15. 上下文审计
+
+模型库不进入系统提示词。`benchmarks/context_audit.py` 统计提示词长度、库规模、提示词中出现的 id 数与是否整目录列出；`tests/test_agent.py` 用 150 个合成块证明提示词字节不变。运行时证据与历史对照见 `issues/2026-12-09-what-if/context-audit.md`。
+
+验收：`uv run python benchmarks/audit_context.py`、`tests/test_what_if_plan.py` 的 context audit 用例。

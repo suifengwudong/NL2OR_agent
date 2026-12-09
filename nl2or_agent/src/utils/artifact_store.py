@@ -158,11 +158,14 @@ class SolveArtifact:
     source: dict[str, Any] = field(default_factory=dict)
     overrides: dict[str, Any] = field(default_factory=dict)
     base_model_ref: ModelRef | None = None
+    validation: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["model_ref"] = self.model_ref.to_dict() if self.model_ref else None
         data["base_model_ref"] = self.base_model_ref.to_dict() if self.base_model_ref else None
+        if self.validation is None:
+            data.pop("validation", None)
         return data
 
     @classmethod
@@ -186,6 +189,9 @@ class SolveArtifact:
             source=dict(data.get("source") or {}),
             overrides=dict(data.get("overrides") or {}),
             base_model_ref=ModelRef.from_dict(data.get("base_model_ref")),
+            validation=(
+                dict(data["validation"]) if isinstance(data.get("validation"), dict) else None
+            ),
         )
 
 
@@ -382,14 +388,19 @@ class ArtifactStore:
         return _read_json(self.state_file) or {}
 
     def save_state(self, state: dict[str, Any]) -> None:
-        _atomic_write_json(
-            self.state_file,
-            {
-                "baseline_model": state.get("baseline_model"),
-                "baseline_solve": state.get("baseline_solve"),
-                "updated_at": state.get("updated_at") or _now(),
-            },
-        )
+        payload = {**self.load_state(), **state}
+        payload["updated_at"] = state.get("updated_at") or _now()
+        _atomic_write_json(self.state_file, payload)
+
+    def get_approval_policy(self) -> str:
+        return str(self.load_state().get("approval_policy") or "stepwise")
+
+    def set_approval_policy(self, policy: str) -> None:
+        if policy not in {"stepwise", "end_to_end"}:
+            raise ValueError("approval_policy 必须是 stepwise 或 end_to_end")
+        state = self.load_state()
+        state["approval_policy"] = policy
+        self.save_state(state)
 
     def _set_baseline_model(self, artifact_id: str) -> None:
         state = self.load_state()
@@ -712,6 +723,7 @@ class ArtifactStore:
         variables: dict[str, Any] | None = None,
         overrides: dict[str, Any] | None = None,
         base_model_ref: ModelRef | None = None,
+        validation: dict[str, Any] | None = None,
         source: dict[str, Any] | None = None,
     ) -> SolveArtifact:
         fingerprint = ir_fingerprint(normalized_ir)
@@ -768,6 +780,7 @@ class ArtifactStore:
                 source=dict(source or {"type": "solve_ir", "tool_generated": True}),
                 overrides=dict(overrides or {}),
                 base_model_ref=base_model_ref,
+                validation=dict(validation) if validation is not None else None,
             )
             _atomic_write_json(self._artifact_file(artifact_id), artifact.to_dict())
             baseline_id = self.load_state().get("baseline_model")

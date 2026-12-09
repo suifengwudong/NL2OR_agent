@@ -24,7 +24,7 @@ from core.block_model import (
 from core.ir_validate import validate_problem_ir
 from core.problem_ir import ProblemIR
 from core.report import render_scenario_diff
-from core.what_if import supported_models
+from core.model_library import supported_models
 from tools import CreateModelPatchTool, RunSolverTool, SolveIrTool
 from utils.artifact_store import ArtifactStore
 
@@ -686,7 +686,9 @@ class TestSolveIrTool:
         agent = build_nl2or_agent(verbosity_level=0)
 
         assert "solve_ir" in agent.tools
-        assert "what_if" not in agent.tools
+        assert "what_if" in agent.tools
+        assert "review_proposal" in agent.tools
+        assert "compose_model" in agent.tools
         assert "Appendix: what_if" not in agent.system_prompt
         assert "solve_ir" in agent.system_prompt
 

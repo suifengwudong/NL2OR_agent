@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .block_model import CONSTRAINT_BUILDERS, OBJECTIVE_BUILDERS
 from .ir_catalog import load_block_catalog, load_model_bank
 
 _TOKEN_SPLIT = re.compile(r"[\s,，、;；/|]+")
@@ -207,4 +208,21 @@ def describe_model(model_id: str) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["describe_model", "search_entries"]
+def supported_models() -> list[dict[str, Any]]:
+    """Models whose blocks all have executable semantics (library-derived census)."""
+    bank = load_model_bank()
+    out: list[dict[str, Any]] = []
+    for model_id, model in sorted(bank["by_id"].items()):
+        if model.get("is_family"):
+            continue
+        blocks = list(bank.get("effective_blocks", {}).get(model_id, []))
+        objective = model.get("objective_block")
+        if any(block not in CONSTRAINT_BUILDERS for block in blocks):
+            continue
+        if objective not in OBJECTIVE_BUILDERS:
+            continue
+        out.append({"id": model_id, "blocks": blocks, "objective": objective})
+    return out
+
+
+__all__ = ["describe_model", "search_entries", "supported_models"]

@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-_REPO_MARKER = Path('core') / 'block_model.py'
+_REPO_MARKER = Path('src') / 'core' / 'block_model.py'
 
 
 def _repo_root() -> Path:
@@ -13,7 +13,7 @@ def _repo_root() -> Path:
             return base
     return Path('F:\\Uni\\s\\2026_1春\\Project\\Project：OP智能体\\nl2or_agent')
 
-sys.path.insert(0, str(_repo_root()))
+sys.path.insert(0, str(_repo_root() / 'src'))
 
 from core.block_model import solve_ir  # noqa: E402
 

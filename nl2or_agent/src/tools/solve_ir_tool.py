@@ -18,6 +18,7 @@ from core.block_model import solve_ir as solve_problem_ir
 from core.ir_validate import validate_problem_ir
 from core.problem_ir import ProblemIR, fingerprint
 from core.report import default_report_spec, render_report, render_scenario_diff
+from core.validation import verify_solve
 from utils.artifact_store import ArtifactError, ArtifactStore, ModelArtifact, ModelRef
 from utils.session import get_session, save_code_file
 
@@ -187,6 +188,13 @@ class SolveIrTool(Tool):
         except (ArtifactError, ValueError) as exc:
             return f"无法求解：{exc}"
 
+        validation = verify_solve(solved.data, result)
+        if not validation["valid"]:
+            messages = "；".join(
+                issue["message"] for issue in validation["issues"] if issue["level"] == "error"
+            )
+            return f"求解结果校验失败：{messages}"
+
         spec = default_report_spec(solved.data)
         if overrides:
             spec["tables"] = ["objective_breakdown"]
@@ -204,6 +212,12 @@ class SolveIrTool(Tool):
         if scenario_diff:
             parts.append(scenario_diff)
         parts.append(report_text)
+        warning_issues = [issue for issue in validation["issues"] if issue["level"] == "warning"]
+        if warning_issues:
+            parts.append(
+                "**结果校验提示**\n\n"
+                + "\n".join(f"- {issue['message']}" for issue in warning_issues)
+            )
 
         solve_artifact = None
         try:
@@ -225,6 +239,7 @@ class SolveIrTool(Tool):
                     if base_model is not None
                     else None
                 ),
+                validation=validation,
             )
             parts.append(
                 f"求解 artifact：{solve_artifact.artifact_id}"

@@ -723,7 +723,7 @@ class TestModelStateFromSession:
         summary = model_summary_markdown("web02")
 
         assert "| baseline | 当前基准 |" in summary
-        assert "| cap400 | 情景模型 |" in summary
+        assert "| cap400 | 模型修改（结构） |" in summary
 
     def test_selects_a_named_scenario(self, tmp_path, monkeypatch):
         from web.views import get_model_state

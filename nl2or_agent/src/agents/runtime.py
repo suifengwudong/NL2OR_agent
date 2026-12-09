@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from core.answer_manifest import AnswerManifest
 from core.output_format import expand_placeholders, format_agent_output
+from core.validation import validate_answer
 from utils.artifact_store import ArtifactError, ArtifactNotFound, ArtifactStore
 from utils.session import get_session, resolve_session
 
@@ -163,9 +164,6 @@ _OBJECTIVE_CLAIM_RE = re.compile(r"Objective:\s*(-?\d+(?:\.\d+)?)")
 
 def _check_objective_claims(raw_text: str, manifest: AnswerManifest, session: Any) -> None:
     """Reject a prose objective that does not match any solve this answer references."""
-    claims = [float(match.group(1)) for match in _OBJECTIVE_CLAIM_RE.finditer(raw_text)]
-    if not claims:
-        return
     store = ArtifactStore(session)
     objectives: list[float] = []
     for solve_id in manifest.solve_refs.values():
@@ -175,15 +173,16 @@ def _check_objective_claims(raw_text: str, manifest: AnswerManifest, session: An
             continue
         if solve.objective is not None:
             objectives.append(float(solve.objective))
-    if not objectives:
+    report = validate_answer(
+        raw_text,
+        objective_values=objectives,
+        referenced_solves=list(manifest.solve_refs.values()),
+    )
+    errors = [issue for issue in report["issues"] if issue["level"] == "error"]
+    if errors:
+        raise ValueError(errors[0]["message"])
+    if _OBJECTIVE_CLAIM_RE.search(raw_text or "") and not objectives:
         raise ValueError("答复写了 Objective 数字，但本轮没有对应的求解结果；请先调用 solve_ir")
-    for claim in claims:
-        if not any(abs(claim - value) <= 1e-6 * max(1.0, abs(value)) for value in objectives):
-            shown = "、".join(f"{value:g}" for value in objectives)
-            raise ValueError(
-                f"答复中的 Objective: {claim:g} 与求解结果（{shown}）不一致；"
-                "请以 [RESULT] 行为准重写答复"
-            )
 
 
 def _run_agent(
@@ -261,6 +260,9 @@ def run_turn(
     sid = session.session_id
     try:
         get_session(sid)
+        ArtifactStore(session).set_approval_policy(
+            "stepwise" if str(mode).strip().lower() == "interactive" else "end_to_end"
+        )
         active_agent: Any = None
         if get_agent is not None:
             active_agent = get_agent(sid, mode)

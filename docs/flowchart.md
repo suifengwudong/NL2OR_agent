@@ -180,7 +180,7 @@ flowchart TD
     runtime[run_turn\n会话与占位符展开 + AnswerManifest] -.->|最终答复填充\n[MODEL_MATH[:name]] / [SOLVE_RESULT[:name]]| workspace
 ```
 
-工具全集见 `nl2or_agent/tools/`（7 个项目工具 + HAMLET 自带 `final_answer`）；模型库与系统提示词的关系、占位符与校验契约见 `docs/AGENT.md`。
+工具全集见 `nl2or_agent/tools/`（10 个项目工具 + HAMLET 自带 `final_answer`）；模型库与系统提示词的关系、占位符与校验契约见 `docs/AGENT.md`。
 
 #### what-if 数据链
 
@@ -199,22 +199,22 @@ baseline model artifact（model_*）
         情景差异（相对基准）：目标值 delta/百分比 + 决策变量变化
 ```
 
-差异段由 `core/report.py::render_scenario_diff` 从基准 solve 与情景 solve 的求解结果生成，参数补丁与结构情景都适用：参数补丁以根完整模型为基准，结构情景以 baseline 为基准；基准缺失、指纹相同或同一 artifact 时跳过。补丁创建时扁平化，不依赖其他补丁；块集合、目标或实体变化必须走 `validate_problem_ir` 另建结构情景。
+差异段由 `src/core/report.py::render_scenario_diff` 从基准 solve 与情景 solve 的求解结果生成，参数补丁与结构情景都适用：参数补丁以根完整模型为基准，结构情景以 baseline 为基准；基准缺失、指纹相同或同一 artifact 时跳过。补丁创建时扁平化，不依赖其他补丁；块集合、目标或实体变化必须走 `validate_problem_ir` 另建结构情景。
 
 ### 活动图 → Agent 执行步骤
 
 | 活动图步骤 | HAMLET 实现 | 位置 |
 |-----------|-------------|------|
-| 用户输入自然语言问题 | `run_turn(user_input, session_id, mode)` | `agents/runtime.py` |
+| 用户输入自然语言问题 | `run_turn(user_input, session_id, mode)` | `src/agents/runtime.py` |
 | 解析问题并组织数据发送 | `CodeAgent` 内置多步推理 + `LiteLLMModel` | `hamlet.core` |
-| 返回并维护中间表示，追问用户 | `validate_problem_ir` 归一化并校验 Problem IR；报告与模型快照写入会话目录；Agent 输出文本（占位符由运行时展开）在 CLI/NiceGUI 回显 | `tools/ir_tools.py` / `core/ir_validate.py` / `agents/runtime.py` |
-| 中间表示作为跨模块契约 | `entities`、`parameters`、`objective`、`constraint_blocks`、`custom_constraints` 由模型库匹配、求解、报表与数学模型共同消费 | `core/ir_*.py` |
-| 请求相关模型信息 | `search_model_library(keywords)` → `describe_model(model_id)` 两阶段 | `tools/model_library_tool.py` |
-| 查询模型库 | 读取 `data/model_bank/{models,constraint_blocks}.json` | `core/model_library.py` |
+| 返回并维护中间表示，追问用户 | `validate_problem_ir` 归一化并校验 Problem IR；报告与模型快照写入会话目录；Agent 输出文本（占位符由运行时展开）在 CLI/NiceGUI 回显 | `src/tools/ir_tools.py` / `src/core/ir_validate.py` / `src/agents/runtime.py` |
+| 中间表示作为跨模块契约 | `entities`、`parameters`、`objective`、`constraint_blocks`、`custom_constraints` 由模型库匹配、求解、报表与数学模型共同消费 | `src/core/ir_*.py` |
+| 请求相关模型信息 | `search_model_library(keywords)` → `describe_model(model_id)` 两阶段 | `src/tools/model_library_tool.py` |
+| 查询模型库 | 读取 `data/model_bank/{models,constraint_blocks}.json` | `src/core/model_library.py` |
 | 请求代码生成 | `CodeAgent` 自动生成 Python 代码块并执行 | `hamlet.core` |
-| 存储生成的代码 | `RunSolverTool.save_code()` → `data/workspace/sessions/{id}/code/` | `tools/solver_tool.py` |
-| 调用求解器求解 | `solve_ir(ir)` 按块语义构建 PuLP 并求解；`run_solver(code)` 仅库外块退路 | `tools/solve_ir_tool.py` / `tools/solver_tool.py` |
-| 返回求解结果 | `[RESULT] Objective: <值>` 回传 Agent；每次求解落盘不可变 solve artifact（指纹自动关联模型版本），基准结果另存 `solve_result.json` 供答复占位符填充 | `tools/solve_ir_tool.py` |
+| 存储生成的代码 | `RunSolverTool.save_code()` → `data/workspace/sessions/{id}/code/` | `src/tools/solver_tool.py` |
+| 调用求解器求解 | `solve_ir(ir)` 按块语义构建 PuLP 并求解；`run_solver(code)` 仅库外块退路 | `src/tools/solve_ir_tool.py` / `src/tools/solver_tool.py` |
+| 返回求解结果 | `[RESULT] Objective: <值>` 回传 Agent；每次求解落盘不可变 solve artifact（指纹自动关联模型版本），基准结果另存 `solve_result.json` 供答复占位符填充 | `src/tools/solve_ir_tool.py` |
 
 ### 运行方式
 
@@ -225,3 +225,68 @@ cp .env.example .env             # 配置 API Key
 uv run python main.py            # CLI 模式
 uv run python main.py --mode web # NiceGUI 界面
 ```
+
+---
+
+## 2026-12-09 扩展：两条 what-if 路径、validation、HITL 与模型组合
+
+完整图与可渲染 SVG/PNG 见 `report/flowcharts.md` 与 `report/figures/`。两条路径按“谁生成 what-if 模型”区分：
+
+```mermaid
+flowchart LR
+    subgraph F[正向：software → model → LLM]
+        F1[固定 pattern 库] --> F2[software 组合]
+        F2 --> F3[数据 pattern: patch_*]
+        F2 --> F4[结构 pattern: model_*]
+        F3 --> F5[solve_*]
+        F4 --> F5
+        F5 --> F6[LLM 解释]
+    end
+    subgraph R[反向：LLM → model → LLM]
+        R1[用户语义] --> R2[LLM 读取模型库<br/>生成变更提案]
+        R2 --> R3[校验/预览<br/>pending proposal]
+        R3 -->|用户批准| R4[apply=True]
+        R4 --> R5[data_only: patch_*<br/>structural: model_*]
+        R5 --> R6[solve_*]
+        R6 --> R7[LLM 解释]
+    end
+    subgraph V[validation]
+        V1[L0 库审计] --> V2[L1 IR]
+        V2 --> V3[L2 情景]
+        V3 --> V4[L3 解]
+        V4 --> V5[L4 答复]
+    end
+    subgraph H[HITL]
+        PR[proposal_*] -->|批准| AP[review_proposal]
+        AP --> EX[执行]
+        PR -->|拒绝| CL[关闭]
+    end
+    F --> V
+    R --> V
+    V --> H
+    H --> EX
+```
+
+| 新模块 | 职责 | 位置 |
+|---|---|---|
+| `src/core/what_if_plan.py` | 固定 pattern：数据扫描 + 结构 pattern，检查方向断言 | 正向 |
+| `src/core/model_assembly.py` | 块增删/目标切换；匹配已有模板 | 反向底层 |
+| `src/tools/compose_model_tool.py` | `compose_model`：LLM 提案 → 校验 → proposal → 批准后落盘/求解 | 反向 |
+| `src/core/validation.py` | L0–L4 校验：库、情景、解、答复 | 横切 |
+| `src/core/proposals.py` | `proposal_*` 的创建、审批、应用状态 | HITL |
+| `src/core/library_audit.py` | 库引用/可执行语义审计与组合空间普查 | 模型库维护 |
+| `benchmarks/context_audit.py` | 提示词与模型库解耦的审计 | 上下文检查 |
+| `src/tools/what_if_tool.py` | `what_if` 工具（plan/run/list） | 正向 Agent 接口 |
+| `src/tools/proposal_tool.py` | `review_proposal` 工具 | HITL |
+
+### 与旧接口的关系
+
+- `create_model_patch` + `solve_ir` 仍是单数据情景原语，所有既有测试与 benchmark T5 继续通过；
+- 数据 pattern 产生 `patch_*`（不是模型修改）；结构 pattern/反向结构提案产生 `model_*`（模型修改）；
+- 结构变化仍走 `validate_problem_ir(kind="scenario")`；
+- 模型组合/晋升产生 `kind="composed"` 会话 artifact 或 pending `library_promotion` proposal，不直接写 `models.json`；
+- goal search 已删除，不是本设计的指标。
+
+### 上下文证据
+
+`issues/2026-12-09-what-if/context-audit.md` 说明 LLM 不是硬编码读取 OR 模型，而是用 `search_model_library` / `describe_model` 自然检索。运行时证据在 `.scratch/latency_probe.json`（2026-11-13），历史硬编码对照在 `nl2or_agent/.scratch/bench_t3.txt`（2026-10-26）；审计输出在 `report/context_audit.md`。

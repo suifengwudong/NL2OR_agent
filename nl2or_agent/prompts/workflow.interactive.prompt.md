@@ -48,3 +48,7 @@ Use the What-if protocol above, with these turn rules:
 - A requested value equal to the baseline reuses the baseline solve; do not create a duplicate patch.
 - Baseline correction (`validate_problem_ir(ir, baseline=True)`) only when the user confirms a model change.
 - Reusing a scenario name with different content requires `revise=True` (`overwrite=True` is an alias); it appends a version and keeps history.
+- **Forward (software-authored)**: call `what_if(action="plan_forward", ...)`, show the plan, and stop. Only after the user says “批准” (or equivalent) call `review_proposal(...decision="approved")` and `what_if(action="run_forward", proposal_id=...)` in the next turn.
+- **Reverse (LLM-authored)**: search the library, decide the change, then call `compose_model(...)` with `change_type`, `intent`, `rationale`, `expected_effect`; show the preview and stop. Only after explicit approval call `review_proposal` and `compose_model(proposal_id=..., apply=True)`.
+- **Data vs model**: a `patch_*` is a data/parameter scenario, not a model modification. Only added/removed constraint blocks or a changed objective count as a model modification.
+- **Composition**: a new model from `compose_model(apply=True)` is a scenario-level artifact; promoting it to the library is a separate pending proposal.
